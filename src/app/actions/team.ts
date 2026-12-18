@@ -168,19 +168,32 @@ export async function editTeamMemberAction(formData: FormData) {
   });
 }
 
-export async function getLeadsCountByStatusAction(fromUserId: string, callStatus: string, webinar?: string) {
+function buildBulkTransferLeadWhere(callStatus?: string, webinar?: string, leadStatus?: string): import('@prisma/client').Prisma.LeadWhereInput {
+  const leadCondition: import('@prisma/client').Prisma.LeadWhereInput = {};
+  if (callStatus && callStatus.trim() !== '') {
+    leadCondition.callStatus = callStatus;
+  }
+  if (leadStatus && leadStatus.trim() !== '') {
+    leadCondition.leadStatus = leadStatus;
+  }
+  if (webinar && webinar.trim() !== '') {
+    leadCondition.OR = [
+      { webinarId: webinar },
+      { webinarName: webinar }
+    ];
+  }
+  return leadCondition;
+}
+
+export async function getLeadsCountByStatusAction(fromUserId: string, callStatus: string, webinar?: string, leadStatus?: string) {
   await requireTeamAccess(fromUserId);
 
+  if ((!callStatus || callStatus.trim() === '') && (!leadStatus || leadStatus.trim() === '')) {
+    return { count: 0 };
+  }
+
   try {
-    const leadCondition: import('@prisma/client').Prisma.LeadWhereInput = {
-      callStatus: callStatus
-    };
-    if (webinar && webinar.trim() !== '') {
-      leadCondition.OR = [
-        { webinarId: webinar },
-        { webinarName: webinar }
-      ];
-    }
+    const leadCondition = buildBulkTransferLeadWhere(callStatus, webinar, leadStatus);
 
     const count = await prisma.assignment.count({
       where: {
@@ -194,7 +207,7 @@ export async function getLeadsCountByStatusAction(fromUserId: string, callStatus
   }
 }
 
-export async function transferLeadsBulkAction(fromUserId: string, toUserId: string, callStatus: string, count: number, webinar?: string) {
+export async function transferLeadsBulkAction(fromUserId: string, toUserId: string, callStatus: string, count: number, webinar?: string, leadStatus?: string) {
   return withLeadTransaction(async () => {
 
   await requireTeamAccess(fromUserId); await requireTeamAccess(toUserId);
@@ -202,17 +215,12 @@ export async function transferLeadsBulkAction(fromUserId: string, toUserId: stri
   if (!fromUserId || !toUserId || fromUserId === toUserId || !count || count <= 0) {
     return { error: 'Invalid transfer parameters.' };
   }
+  if ((!callStatus || callStatus.trim() === '') && (!leadStatus || leadStatus.trim() === '')) {
+    return { error: 'Please select a call status or lead status.' };
+  }
 
   try {
-    const leadCondition: import('@prisma/client').Prisma.LeadWhereInput = {
-      callStatus: callStatus
-    };
-    if (webinar && webinar.trim() !== '') {
-      leadCondition.OR = [
-        { webinarId: webinar },
-        { webinarName: webinar }
-      ];
-    }
+    const leadCondition = buildBulkTransferLeadWhere(callStatus, webinar, leadStatus);
 
     // Find up to `count` assignments matching the criteria
     const assignmentsToTransfer = await prisma.assignment.findMany({

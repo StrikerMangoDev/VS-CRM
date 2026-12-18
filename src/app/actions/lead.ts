@@ -909,17 +909,23 @@ export async function createLeadAction(formData: FormData) {
     })
     
     if (leadInThisWebinar) {
-      if (paymentStatus === 'PART_PAYMENT') {
+      if (paymentStatus === 'FULL_PAYMENT' && leadInThisWebinar.paymentStatus === 'FULL_PAYMENT') {
+        throw new Error("Duplicate Error: This lead already exists in the Full Payment sheet.");
+      }
+      if (paymentStatus === 'PART_PAYMENT' || paymentStatus === 'FULL_PAYMENT') {
         const currentPart = leadInThisWebinar.partPaymentAmount || 0;
+        const currentFull = leadInThisWebinar.fullPaymentAmount || 0;
         const currentTotal = leadInThisWebinar.totalPayment || 0;
         await prisma.lead.update({
           where: { id: leadInThisWebinar.id },
           data: {
-            partPaymentAmount: currentPart + totalPayment,
+            partPaymentAmount: paymentStatus === 'PART_PAYMENT' ? currentPart + totalPayment : currentPart,
+            fullPaymentAmount: paymentStatus === 'FULL_PAYMENT' ? currentFull + totalPayment : currentFull,
             totalPayment: currentTotal + totalPayment,
-            paymentStatus: paymentStatus,
+            paymentStatus: leadInThisWebinar.paymentStatus === 'FULL_PAYMENT' ? 'FULL_PAYMENT' : paymentStatus,
             leadStatus: leadInThisWebinar.leadStatus?.startsWith('CLOSED') ? 'Fresh Lead' : leadInThisWebinar.leadStatus,
-            partPaymentId: !leadInThisWebinar.partPaymentId ? await generateNextPartPaymentId() : leadInThisWebinar.partPaymentId,
+            partPaymentId: (paymentStatus === 'PART_PAYMENT' && !leadInThisWebinar.partPaymentId) ? await generateNextPartPaymentId() : leadInThisWebinar.partPaymentId,
+            fullPaymentId: (paymentStatus === 'FULL_PAYMENT' && !leadInThisWebinar.fullPaymentId) ? await generateNextFullPaymentId() : leadInThisWebinar.fullPaymentId,
             updateStatusDate: totalPayment > 0 ? new Date() : leadInThisWebinar.updateStatusDate
           }
         })
@@ -1462,6 +1468,29 @@ export async function bulkUploadChunkAction(rows: Record<string, string>[], defa
         });
         
         if (leadInThisWebinar) {
+          if (defaultPaymentStatus === 'FULL_PAYMENT') {
+            if (leadInThisWebinar.paymentStatus === 'FULL_PAYMENT') {
+              return 'duplicate';
+            }
+            const newTotalPayment = (leadInThisWebinar.totalPayment || 0) + totalPayment;
+            await prisma.lead.update({
+              where: { id: leadInThisWebinar.id },
+              data: {
+                fullPaymentAmount: (leadInThisWebinar.fullPaymentAmount || 0) + totalPayment,
+                totalPayment: newTotalPayment,
+                discount: discount || leadInThisWebinar.discount,
+                paymentDate: parsedPaymentDate || leadInThisWebinar.paymentDate,
+                paymentStatus: 'FULL_PAYMENT',
+                leadStatus: leadInThisWebinar.leadStatus?.startsWith('CLOSED') ? 'Fresh Lead' : leadInThisWebinar.leadStatus,
+                fullPaymentId: !leadInThisWebinar.fullPaymentId ? await generateNextFullPaymentId() : leadInThisWebinar.fullPaymentId,
+                customData: customDataStr !== "{}" ? customDataStr : leadInThisWebinar.customData,
+                updateStatusDate: totalPayment > 0 ? new Date() : leadInThisWebinar.updateStatusDate,
+                frozenLeadStatus: (!leadInThisWebinar.frozenLeadStatus && newTotalPayment >= 15999) ? calculateLeadStatus(parsedPaymentDate || leadInThisWebinar.paymentDate, null) : leadInThisWebinar.frozenLeadStatus,
+                frozenLeadLogStatus: (!leadInThisWebinar.frozenLeadLogStatus && newTotalPayment >= 15999) ? calculateLeadLogStatus(leadInThisWebinar.recoveryAssignedAt) : leadInThisWebinar.frozenLeadLogStatus
+              }
+            });
+            return 'success';
+          }
           // In Part Payment sheet: duplicate lead's amount is summed when in the same webinar
           if (defaultPaymentStatus === 'PART_PAYMENT') {
             const currentPartPayment = leadInThisWebinar.partPaymentAmount || 0;
@@ -1476,7 +1505,7 @@ export async function bulkUploadChunkAction(rows: Record<string, string>[], defa
                 totalPayment: newTotalPayment,
                 discount: discount || leadInThisWebinar.discount,
                 paymentDate: parsedPaymentDate || leadInThisWebinar.paymentDate,
-                paymentStatus: 'PART_PAYMENT',
+                paymentStatus: leadInThisWebinar.paymentStatus === 'FULL_PAYMENT' ? 'FULL_PAYMENT' : 'PART_PAYMENT',
                 leadStatus: leadInThisWebinar.leadStatus?.startsWith('CLOSED') ? 'Fresh Lead' : leadInThisWebinar.leadStatus,
                 partPaymentId: !leadInThisWebinar.partPaymentId ? await generateNextPartPaymentId() : leadInThisWebinar.partPaymentId,
                 customData: customDataStr !== "{}" ? customDataStr : leadInThisWebinar.customData,
@@ -1583,6 +1612,7 @@ export async function bulkUploadChunkAction(rows: Record<string, string>[], defa
 
   // Avoid doing revalidatePath in every chunk if it's too slow, but doing it here ensures the UI updates eventually.
   // Next.js tags the cache for invalidation, which shouldn't block severely.
+  revalidatePath('/');
   revalidatePath('/sales');
   revalidatePath('/part-payment');
   revalidatePath('/full-payment');

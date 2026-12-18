@@ -1,8 +1,11 @@
 const { PrismaClient } = require('@prisma/client');
-const { PrismaBetterSqlite3 } = require('@prisma/adapter-better-sqlite3');
+const { Pool } = require('pg');
+const { PrismaPg } = require('@prisma/adapter-pg');
 
 async function main() {
-  const adapter = new PrismaBetterSqlite3({ url: process.env.DATABASE_URL || 'file:./dev.db' });
+  const connectionString = process.env.DATABASE_URL || 'postgresql://vscrm@localhost:5432/vscrm';
+  const pool = new Pool({ connectionString });
+  const adapter = new PrismaPg(pool);
   const prisma = new PrismaClient({ adapter });
 
   console.log("Seeding Organizational Structure based EXACTLY on existing CRM pages...");
@@ -103,7 +106,7 @@ async function main() {
 
   for (const team of distinctTeams) {
     if (!team.department) continue;
-    
+
     // Assign to Sales Department by default if mainDepartment matches
     let targetDept = salesDept.id;
     if (team.mainDepartment === 'Social Media') targetDept = socialDept.id;
