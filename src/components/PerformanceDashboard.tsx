@@ -57,6 +57,63 @@ const MetricCard = ({ title, value, icon: Icon, color, trend, trendLabel }: {tit
     </div>
   )
 
+function getLeadTotalRevenue(l: LeadMetrics): number {
+  const splitSum = (l.partPaymentAmount || 0) + (l.fullPaymentAmount || 0);
+  return l.totalPayment || splitSum || l.salesAmount || l.recoveryAmount || 0;
+}
+
+function getLeadUpsellRevenue(l: LeadMetrics): number {
+  return (l.upsells || []).reduce((sum, u) => sum + (Number(u.amount) || 0), 0);
+}
+
+function getLeadUpsellRevenueForUser(l: LeadMetrics, userId: string): number {
+  return (l.upsells || []).reduce((sum, u) => {
+    if (u.paymentFor === 'COURSE') {
+      const hasSlotAttr = Boolean(u.amount1ById || u.amount2ById || u.amount3ById);
+      if (hasSlotAttr) {
+        return sum
+          + (u.amount1ById === userId ? (Number(u.amount1) || 0) : 0)
+          + (u.amount2ById === userId ? (Number(u.amount2) || 0) : 0)
+          + (u.amount3ById === userId ? (Number(u.amount3) || 0) : 0);
+      }
+      return sum + (u.createdBy === userId ? (Number(u.amount) || 0) : 0);
+    }
+    return sum + (u.createdBy === userId ? (Number(u.amount) || 0) : 0);
+  }, 0);
+}
+
+function getLeadRevenueForUser(l: LeadMetrics, userId: string): number {
+  const hasCourseSlotAttr = Boolean(l.amount1ById || l.amount2ById || l.amount3ById);
+  const upsellRev = getLeadUpsellRevenueForUser(l, userId);
+  if (hasCourseSlotAttr) {
+    const courseRev =
+      (l.amount1ById === userId ? (Number(l.amount1) || 0) : 0) +
+      (l.amount2ById === userId ? (Number(l.amount2) || 0) : 0) +
+      (l.amount3ById === userId ? (Number(l.amount3) || 0) : 0);
+    return courseRev + upsellRev;
+  }
+  const isAssigned = Boolean(l.assignments?.some(a => a.user?.id === userId && a.stage !== 'EXTRA_DIALER' && !a.id?.startsWith('ext_assign_')));
+  if (!isAssigned) return upsellRev;
+  const baseCourse = Math.max(0, getLeadTotalRevenue(l) - getLeadUpsellRevenue(l));
+  return baseCourse + upsellRev;
+}
+
+function isLeadConverted(l: LeadMetrics): boolean {
+  const isRecoveryLead = l.assignments?.[0]?.user?.department === 'RECOVERY';
+  if (isRecoveryLead) {
+    if (l.leadStatus === 'IN_PROGRESS') return false;
+    return Boolean(
+      l.leadStatus === 'CLOSED_FULL_PAYMENT' ||
+      (l.leadStatus?.startsWith('CLOSED') && (
+        l.paymentStatus === 'FULL_PAYMENT' ||
+        (l.fullPaymentAmount !== null && l.fullPaymentAmount !== undefined && l.fullPaymentAmount > 0) ||
+        (l.totalPayment !== null && l.totalPayment !== undefined && l.totalPayment >= 15999)
+      ))
+    );
+  }
+  return (l.totalPayment || 0) >= 1000 || (l.salesAmount || 0) >= 1000 || (l.partPaymentAmount || 0) >= 1000 || (l.fullPaymentAmount || 0) >= 1000;
+}
+
 export default function PerformanceDashboard({ 
   initialLeads = [], 
   user, 
@@ -80,10 +137,17 @@ export default function PerformanceDashboard({
   )
   const [filterExecutive, setFilterExecutive] = useState('')
   const [filterWebinar, setFilterWebinar] = useState('')
+  const [showAllPerformers, setShowAllPerformers] = useState(false)
+
+  const isAssignedToCurrentExec = useCallback((l: LeadMetrics) => {
+    if (user.role !== 'EXEC') return true;
+    return Boolean(l.assignments?.some(a => a.user?.id === user.id && a.stage !== 'EXTRA_DIALER' && !a.id?.startsWith('ext_assign_')));
+  }, [user.role, user.id]);
 
   // Filter leads dynamically on client side
   const filteredLeads = useMemo(() => {
     return initialLeads.filter((l) => {
+      if (!isAssignedToCurrentExec(l)) return false;
       const exec = l.assignments?.[0]?.user;
       
       // Department View Filtering
@@ -102,13 +166,20 @@ export default function PerformanceDashboard({
       }
 
       if (filterWebinar && l.webinarId !== filterWebinar) return false;
+
+      if (filterStartDate || filterEndDate) {
+        const cDate = new Date(l.createdAt);
+        if (filterStartDate) { const s = new Date(filterStartDate); s.setHours(0,0,0,0); if (cDate < s) return false; }
+        if (filterEndDate) { const e = new Date(filterEndDate); e.setHours(23,59,59,999); if (cDate > e) return false; }
+      }
       
       return true;
     });
-  }, [initialLeads, departmentView, filterDepartment, filterExecutive, filterWebinar, user])
+  }, [initialLeads, departmentView, filterDepartment, filterExecutive, filterWebinar, filterStartDate, filterEndDate, user, isAssignedToCurrentExec])
 
   // Top KPIs
-  const isLeadInDateRange = useCallback((l:LeadMetrics, dateField: string | Date | null) => {
+  const isLeadInDateRange = useCallback((l:LeadMetrics, dateField: string | Date | null, requireExecAssignment = true) => {
+    if (requireExecAssignment && !isAssignedToCurrentExec(l)) return false;
     if (filterStartDate || filterEndDate) {
       if (!dateField) return false;
       const cDate = new Date(dateField);
@@ -122,14 +193,20 @@ export default function PerformanceDashboard({
     if ((user.isAdmin || user.isTL) && filterExecutive && exec?.id !== filterExecutive) return false;
     if (filterWebinar && l.webinarId !== filterWebinar) return false;
     return true;
-  },[filterStartDate,filterEndDate,departmentView,filterDepartment,filterExecutive,filterWebinar,user.isAdmin,user.isTL]);
+  },[filterStartDate,filterEndDate,departmentView,filterDepartment,filterExecutive,filterWebinar,user.isAdmin,user.isTL,isAssignedToCurrentExec]);
 
   const totalLeads = filteredLeads.length;
   
+  const untouchedLeads = filteredLeads.filter((l) => {
+    const isClosed = l.leadStatus?.startsWith('CLOSED') || l.fullPaymentAmount > 0;
+    if (isClosed) return false;
+    return (!l.callStatus || l.callStatus === 'UNTOUCHED') && getLeadTotalRevenue(l) === 0;
+  }).length;
+
   const activeLeads = filteredLeads.filter((l) => {
     const isClosed = l.leadStatus?.startsWith('CLOSED') || l.fullPaymentAmount > 0;
     if (isClosed) return false;
-    return l.leadStatus === 'IN_PROGRESS' || (l.callStatus && l.callStatus !== 'UNTOUCHED');
+    return (Boolean(l.callStatus) && l.callStatus !== 'UNTOUCHED') || getLeadTotalRevenue(l) > 0;
   }).length;
   
   const closedLeads = initialLeads.filter((l) => {
@@ -145,26 +222,17 @@ export default function PerformanceDashboard({
   }).length;
   
   const convertedLeads = initialLeads.filter((l) => {
-    const isRecoveryLead = l.assignments?.[0]?.user?.department === 'RECOVERY';
-    if (isRecoveryLead) {
-      if (l.leadStatus === 'IN_PROGRESS') return false;
-      const isFullPaymentClose = 
-        l.leadStatus === 'CLOSED_FULL_PAYMENT' || 
-        (l.leadStatus?.startsWith('CLOSED') && (l.paymentStatus === 'FULL_PAYMENT' || (l.fullPaymentAmount !== null && l.fullPaymentAmount !== undefined && l.fullPaymentAmount > 0) || (l.totalPayment !== null && l.totalPayment !== undefined && l.totalPayment >= 15999)));
-      return isFullPaymentClose && isLeadInDateRange(l, l.updateStatusDate || l.updatedAt);
-    }
-    const isConverted = (l.totalPayment || 0) >= 1000;
-    if (!isConverted) return false;
-    return isLeadInDateRange(l, l.updateStatusDate || l.updatedAt);
+    if (!isLeadConverted(l)) return false;
+    return isLeadInDateRange(l, l.paymentDate || l.updateStatusDate || l.updatedAt || l.createdAt);
   }).length;
   
   const totalRevenue = initialLeads.reduce((sum: number, l) => {
-    if (!isLeadInDateRange(l, l.updateStatusDate || l.updatedAt)) return sum;
-    return sum + (l.leadStatus?.startsWith('CLOSED') ? 0 : (l.totalPayment || l.salesAmount || 0));
+    if (!isLeadInDateRange(l, l.paymentDate || l.updateStatusDate || l.updatedAt || l.createdAt, user.role !== 'EXEC')) return sum;
+    return sum + (user.role === 'EXEC' ? getLeadRevenueForUser(l, user.id) : getLeadTotalRevenue(l));
   }, 0);
   
   const totalRecovery = initialLeads.reduce((sum: number, l) => {
-    if (!isLeadInDateRange(l, l.updateStatusDate || l.updatedAt)) return sum;
+    if (!isLeadInDateRange(l, l.paymentDate || l.updateStatusDate || l.updatedAt || l.createdAt)) return sum;
     return sum + (l.recoveryAmount || 0);
   }, 0);
   
@@ -173,15 +241,22 @@ export default function PerformanceDashboard({
 
   initialLeads.forEach((l) => {
     if (l.callRecords && l.callRecords.length > 0) {
-      const dialerCallsToday = l.callRecords.filter((r) => isLeadInDateRange(l, r.createdAt)).reduce((sum: number, r) => sum + (r.count ?? 1), 0);
-      if (dialerCallsToday > 0) {
-        const status = (l.callStatus || '').toUpperCase();
-        if (status === 'CALL_CONNECTED' || status === 'CONNECTED' || (status.includes('CONNECTED') && !status.includes('NOT'))) {
-          connectedCalls += dialerCallsToday;
+      l.callRecords.forEach((r) => {
+        if (user.role === 'EXEC' && r.user?.id && r.user.id !== user.id) return;
+        if (!isLeadInDateRange(l, r.createdAt, false)) return;
+        if (typeof r.connectedCount === 'number' && typeof r.notConnectedCount === 'number') {
+          connectedCalls += r.connectedCount;
+          notConnected += r.notConnectedCount;
         } else {
-          notConnected += dialerCallsToday;
+          const cnt = r.count ?? 1;
+          const status = (l.callStatus || '').toUpperCase();
+          if (status === 'CALL_CONNECTED' || status === 'CONNECTED' || (status.includes('CONNECTED') && !status.includes('NOT'))) {
+            connectedCalls += cnt;
+          } else {
+            notConnected += cnt;
+          }
         }
-      }
+      });
     } else if (l.currentModuleId === 'EXTRA_DIALER' && isLeadInDateRange(l, l.updatedAt || l.createdAt)) {
       const status = (l.callStatus || '').toUpperCase();
       if (status === 'CALL_CONNECTED' || status === 'CONNECTED' || (status.includes('CONNECTED') && !status.includes('NOT'))) {
@@ -194,8 +269,6 @@ export default function PerformanceDashboard({
   
   const totalCalls = connectedCalls + notConnected;
   
-  const overallClosed = filteredLeads.filter((l) => l.leadStatus?.startsWith('CLOSED') || l.fullPaymentAmount > 0).length;
-  const untouchedLeads = Math.max(0, totalLeads - activeLeads - overallClosed);
   const conversionRate = totalLeads ? ((convertedLeads / totalLeads) * 100).toFixed(2) : '0.00';
   
   const followUpsDue = initialLeads.filter((l) => {
@@ -225,40 +298,51 @@ export default function PerformanceDashboard({
 
   const totalSalesRevenue = useMemo(() => {
     return initialLeads.reduce((sum: number, l) => {
-      if (!isLeadInDateRange(l, l.updateStatusDate || l.updatedAt)) return sum;
+      if (!isLeadInDateRange(l, l.paymentDate || l.updateStatusDate || l.updatedAt || l.createdAt, user.role !== 'EXEC')) return sum;
+      if (user.role === 'EXEC') return sum + getLeadRevenueForUser(l, user.id);
       const isRecovery = l.assignments?.[0]?.user?.department === 'RECOVERY';
       if (isRecovery) return sum;
-      const salesAmt = (l.salesAmount !== null && l.salesAmount !== undefined && l.salesAmount > 0)
-        ? l.salesAmount
-        : ((l.paymentStatus !== 'PART_PAYMENT' && l.paymentStatus !== 'FULL_PAYMENT') ? (l.totalPayment || 0) : 0);
-      return sum + salesAmt;
+      return sum + getLeadTotalRevenue(l);
     }, 0);
-  }, [initialLeads, isLeadInDateRange]);
+  }, [initialLeads, isLeadInDateRange, user.role, user.id]);
+
+  const totalUpsellRevenue = useMemo(() => {
+    return initialLeads.reduce((sum: number, l) => {
+      if (!isLeadInDateRange(l, l.paymentDate || l.updateStatusDate || l.updatedAt || l.createdAt, user.role !== 'EXEC')) return sum;
+      return sum + (user.role === 'EXEC' ? getLeadUpsellRevenueForUser(l, user.id) : getLeadUpsellRevenue(l));
+    }, 0);
+  }, [initialLeads, isLeadInDateRange, user.role, user.id]);
+
+  const totalCourseRevenue = useMemo(() => {
+    return initialLeads.reduce((sum: number, l) => {
+      if (!isLeadInDateRange(l, l.paymentDate || l.updateStatusDate || l.updatedAt || l.createdAt, user.role !== 'EXEC')) return sum;
+      if (user.role === 'EXEC') {
+        return sum + Math.max(0, getLeadRevenueForUser(l, user.id) - getLeadUpsellRevenueForUser(l, user.id));
+      }
+      return sum + Math.max(0, getLeadTotalRevenue(l) - getLeadUpsellRevenue(l));
+    }, 0);
+  }, [initialLeads, isLeadInDateRange, user.role, user.id]);
 
   const totalRecoveryRevenue = useMemo(() => {
     return initialLeads.reduce((sum: number, l) => {
-      if (!isLeadInDateRange(l, l.updateStatusDate || l.updatedAt)) return sum;
-      return sum + (l.recoveryAmount || 0);
+      if (!isLeadInDateRange(l, l.paymentDate || l.updateStatusDate || l.updatedAt || l.createdAt)) return sum;
+      const isRecovery = l.assignments?.[0]?.user?.department === 'RECOVERY';
+      return sum + (l.recoveryAmount || (isRecovery ? (l.totalPayment || 0) : 0));
     }, 0);
   }, [initialLeads, isLeadInDateRange]);
 
   const totalAllRevenue = useMemo(() => {
-    return totalPartPayment + totalFullPayment + totalSalesRevenue + totalRecoveryRevenue;
-  }, [totalPartPayment, totalFullPayment, totalSalesRevenue, totalRecoveryRevenue]);
+    return totalRevenue;
+  }, [totalRevenue]);
 
-  const allConvertedLeads = useMemo(() => {
-    return initialLeads.filter((l) => {
-      if (!isLeadInDateRange(l, l.paymentDate || l.updateStatusDate || l.updatedAt || l.createdAt)) return false;
-      return (l.totalPayment || 0) >= 1000 || (l.salesAmount || 0) >= 1000 || (l.partPaymentAmount || 0) >= 1000 || (l.fullPaymentAmount || 0) >= 1000;
-    }).length;
-  }, [initialLeads, isLeadInDateRange]);
+  const allConvertedLeads = convertedLeads;
 
   const allConversionRate = totalLeads ? ((allConvertedLeads / totalLeads) * 100).toFixed(2) : '0.00';
 
   const salesConvertedLeads = useMemo(() => {
     return initialLeads.filter((l) => {
       if (!isLeadInDateRange(l, l.paymentDate || l.updateStatusDate || l.updatedAt || l.createdAt)) return false;
-      return (l.totalPayment || 0) >= 1000 || (l.salesAmount || 0) >= 1000;
+      return (l.totalPayment || 0) >= 1000 || (l.salesAmount || 0) >= 1000 || (l.partPaymentAmount || 0) >= 1000 || (l.fullPaymentAmount || 0) >= 1000;
     }).length;
   }, [initialLeads, isLeadInDateRange]);
 
@@ -339,23 +423,52 @@ export default function PerformanceDashboard({
 
   // Executive Aggregations
   const execStats = useMemo(() => {
-    const map: Record<string,{id:string;name:string;department:string;leads:number;connected:number;closed:number;revenue:number;recovery:number;notConnected?:number;paidClosed?:number;converted?:number}> = {};
-    initialLeads.forEach((l) => {
-      const exec = l.assignments?.[0]?.user;
-      if (!exec) return;
-      if (user.isAdmin && filterDepartment && exec.department !== filterDepartment) return;
-      if ((user.isAdmin || user.isTL) && filterExecutive && exec.id !== filterExecutive) return;
-      if (filterWebinar && l.webinarId !== filterWebinar) return;
-
-      if (!map[exec.id]) {
-        map[exec.id] = { 
-          id: exec.id,
-          name: exec.name, 
-          department: exec.department,
+    const map: Record<string,{id:string;name:string;department:string;leads:number;connected:number;closed:number;revenue:number;courseRevenue:number;upsellRevenue:number;recovery:number;notConnected?:number;paidClosed?:number;converted?:number}> = {};
+    const ensureExec = (u: Person) => {
+      if (!map[u.id]) {
+        map[u.id] = {
+          id: u.id,
+          name: u.name,
+          department: u.department,
           leads: 0, connected: 0, closed: 0,
-          revenue: 0, recovery: 0
+          revenue: 0, courseRevenue: 0, upsellRevenue: 0, recovery: 0
         };
       }
+    };
+    const matchesExecFilters = (u: Person) => {
+      if (departmentView === 'sales' && u.department !== 'SALES') return false;
+      if (departmentView === 'recovery' && u.department !== 'RECOVERY') return false;
+      if (user.isAdmin && filterDepartment && u.department !== filterDepartment) return false;
+      if ((user.isAdmin || user.isTL) && filterExecutive && u.id !== filterExecutive) return false;
+      return true;
+    };
+    initialLeads.forEach((l) => {
+      if (filterWebinar && l.webinarId !== filterWebinar) return;
+      const exec = l.assignments?.[0]?.user;
+
+      if (l.callRecords && l.callRecords.length > 0) {
+        l.callRecords.forEach((r) => {
+          if (!isLeadInDateRange(l, r.createdAt)) return;
+          const caller = r.user || exec;
+          if (!caller || !matchesExecFilters(caller)) return;
+          ensureExec(caller);
+          if (typeof r.connectedCount === 'number' && typeof r.notConnectedCount === 'number') {
+            map[caller.id].connected += r.connectedCount;
+            map[caller.id].notConnected = (map[caller.id].notConnected || 0) + r.notConnectedCount;
+          } else {
+            const cnt = r.count ?? 1;
+            const status = (l.callStatus || '').toUpperCase();
+            if (status === 'CALL_CONNECTED' || status === 'CONNECTED' || (status.includes('CONNECTED') && !status.includes('NOT'))) {
+              map[caller.id].connected += cnt;
+            } else {
+              map[caller.id].notConnected = (map[caller.id].notConnected || 0) + cnt;
+            }
+          }
+        });
+      }
+
+      if (!exec || !matchesExecFilters(exec)) return;
+      ensureExec(exec);
       
       const isAssignedInRange = (() => {
         if (!filterStartDate && !filterEndDate) return true;
@@ -367,7 +480,7 @@ export default function PerformanceDashboard({
       if (isAssignedInRange) map[exec.id].leads++;
       
       const isActionInRange = (() => {
-        const d = l.updateStatusDate || l.updatedAt;
+        const d = l.paymentDate || l.updateStatusDate || l.updatedAt || l.createdAt;
         if (!filterStartDate && !filterEndDate) return true;
         if (!d) return false;
         const actDate = new Date(d);
@@ -376,41 +489,28 @@ export default function PerformanceDashboard({
         return true;
       })();
       
-      let conn = 0;
-      let notConn = 0;
-      if (l.callRecords && l.callRecords.length > 0) {
-        const dialerCallsToday = l.callRecords.filter((r) => isLeadInDateRange(l, r.createdAt)).reduce((sum: number, r) => sum + (r.count ?? 1), 0);
-        if (dialerCallsToday > 0) {
-          const status = (l.callStatus || '').toUpperCase();
-          if (status === 'CALL_CONNECTED' || status === 'CONNECTED' || (status.includes('CONNECTED') && !status.includes('NOT'))) {
-            conn += dialerCallsToday;
-          } else {
-            notConn += dialerCallsToday;
-          }
-        }
-      } else if (l.currentModuleId === 'EXTRA_DIALER' && isLeadInDateRange(l, l.updatedAt || l.createdAt)) {
+      if ((!l.callRecords || l.callRecords.length === 0) && l.currentModuleId === 'EXTRA_DIALER' && isLeadInDateRange(l, l.updatedAt || l.createdAt)) {
         const status = (l.callStatus || '').toUpperCase();
         if (status === 'CALL_CONNECTED' || status === 'CONNECTED' || (status.includes('CONNECTED') && !status.includes('NOT'))) {
-          conn += 1;
+          map[exec.id].connected += 1;
         } else if (status === 'CALL_NOT_CONNECTED' || status === 'NOT_CONNECTED' || status.includes('NOT')) {
-          notConn += 1;
+          map[exec.id].notConnected = (map[exec.id].notConnected || 0) + 1;
         }
       }
-      map[exec.id].connected += conn;
-      map[exec.id].notConnected = (map[exec.id].notConnected || 0) + notConn;
 
       if (isActionInRange) {
         if (l.leadStatus?.startsWith('CLOSED') || l.fullPaymentAmount > 0) map[exec.id].closed++;
         const isPaid = l.leadStatus === 'CLOSED_FULL_PAYMENT' || l.paymentStatus === 'FULL_PAYMENT' || l.fullPaymentAmount > 0;
         if (isPaid) map[exec.id].paidClosed = (map[exec.id].paidClosed || 0) + 1;
-        const isRecoveryConversion = l.leadStatus !== 'IN_PROGRESS' && (
-          l.leadStatus === 'CLOSED_FULL_PAYMENT' || 
-          (l.leadStatus?.startsWith('CLOSED') && (l.paymentStatus === 'FULL_PAYMENT' || (l.fullPaymentAmount || 0) > 0 || (l.totalPayment || 0) >= 15999))
-        );
-        const isConverted = exec.department === 'RECOVERY' ? isRecoveryConversion : ((l.totalPayment || 0) >= 1000);
-        if (isConverted) map[exec.id].converted = (map[exec.id].converted || 0) + 1;
-        map[exec.id].revenue += (l.leadStatus?.startsWith('CLOSED') ? 0 : (l.totalPayment || l.salesAmount || 0));
-        map[exec.id].recovery += (l.recoveryAmount || 0);
+        if (isLeadConverted(l)) map[exec.id].converted = (map[exec.id].converted || 0) + 1;
+        if (exec.department !== 'RECOVERY') {
+          const rev = getLeadRevenueForUser(l, exec.id);
+          const upsellRev = getLeadUpsellRevenueForUser(l, exec.id);
+          map[exec.id].revenue += rev;
+          map[exec.id].upsellRevenue += upsellRev;
+          map[exec.id].courseRevenue += Math.max(0, rev - upsellRev);
+        }
+        map[exec.id].recovery += (l.recoveryAmount || (exec.department === 'RECOVERY' ? (l.totalPayment || 0) : 0));
       }
     });
     
@@ -418,9 +518,11 @@ export default function PerformanceDashboard({
       ...p,
       conversion: p.leads ? Number((((p.converted || 0) / p.leads) * 100).toFixed(1)) : 0,
       revStr: formatCurrency(p.revenue),
+      courseStr: formatCurrency(p.courseRevenue),
+      upsellStr: formatCurrency(p.upsellRevenue),
       recStr: formatCurrency(p.recovery)
     })).sort((a, b) => b.revenue - a.revenue || b.recovery - a.recovery); // Default sort by rev then rec
-  }, [initialLeads,filterDepartment,filterExecutive,filterWebinar,filterStartDate,filterEndDate,user.isAdmin,user.isTL,isLeadInDateRange]);
+  }, [initialLeads,departmentView,filterDepartment,filterExecutive,filterWebinar,filterStartDate,filterEndDate,user.isAdmin,user.isTL,isLeadInDateRange]);
 
   const topSalesPerformer = execStats.find(e => e.department === 'SALES') || null;
   const topRecoveryPerformer = execStats.find(e => e.department === 'RECOVERY') || null;
@@ -638,48 +740,52 @@ export default function PerformanceDashboard({
         </>
       ) : isRecovery ? (
         <div className="perf-metric-grid">
-          <MetricCard title="Total Leads" value={totalLeads} icon={UserRound} color={COLORS.primary} trend={12.5} trendLabel="from last 30 days" />
-          <MetricCard title="Part Payment" value={formatCurrency(totalPartPayment)} icon={IndianRupee} color={COLORS.warning} trend={0} />
-          <MetricCard title="Recovered Amount" value={formatCurrency(totalRecoveryRevenue)} icon={ShieldCheck} color={COLORS.secondary} trend={10.5} />
-          <MetricCard title="Total Calls" value={totalCalls} icon={Phone} color={COLORS.primary} trend={0} />
-          <MetricCard title="Connected Calls" value={connectedCalls} icon={PhoneCall} color={COLORS.success} trend={25} />
-          <MetricCard title="Not Connected" value={notConnected} icon={PhoneMissed} color={COLORS.danger} trend={0} />
-          <MetricCard title="Recovery Rate" value={`${recoveryRate}%`} icon={TrendingUp} color={COLORS.success} trend={0.18} />
-          <MetricCard title="Untouched Leads" value={untouchedLeads} icon={Inbox} color={COLORS.primary} trend={-5.8} />
-          <MetricCard title="Follow-ups Due" value={followUpsDue} icon={AlarmClock} color={COLORS.warning} trend={-33.3} />
-          <MetricCard title="Today's Follow Up" value={todaysFollowUps} icon={Calendar} color={COLORS.pink} trend={0} />
+          <MetricCard title="Total Leads" value={totalLeads} icon={UserRound} color={COLORS.primary} />
+          <MetricCard title="Part Payment" value={formatCurrency(totalPartPayment)} icon={IndianRupee} color={COLORS.warning} />
+          <MetricCard title="Recovered Amount" value={formatCurrency(totalRecoveryRevenue)} icon={ShieldCheck} color={COLORS.secondary} />
+          <MetricCard title="Total Calls" value={totalCalls} icon={Phone} color={COLORS.primary} />
+          <MetricCard title="Connected Calls" value={connectedCalls} icon={PhoneCall} color={COLORS.success} />
+          <MetricCard title="Not Connected" value={notConnected} icon={PhoneMissed} color={COLORS.danger} />
+          <MetricCard title="Recovery Rate" value={`${recoveryRate}%`} icon={TrendingUp} color={COLORS.success} />
+          <MetricCard title="Untouched Leads" value={untouchedLeads} icon={Inbox} color={COLORS.primary} />
+          <MetricCard title="Follow-ups Due" value={followUpsDue} icon={AlarmClock} color={COLORS.warning} />
+          <MetricCard title="Today's Follow Up" value={todaysFollowUps} icon={Calendar} color={COLORS.pink} />
         </div>
       ) : isSales ? (
         <div className="perf-metric-grid">
-          <MetricCard title="Total Leads" value={totalLeads} icon={UserRound} color={COLORS.primary} trend={12.5} trendLabel="from last 30 days" />
-          <MetricCard title="Active Leads" value={activeLeads} icon={Flame} color={COLORS.warning} trend={11.3} />
-          <MetricCard title="Closed Leads" value={closedLeads} icon={Award} color={COLORS.success} trend={100} />
-          <MetricCard title="Paid & Closed" value={paidClosedLeads} icon={CheckCircle2} color={COLORS.success} trend={0} />
-          <MetricCard title="Converted Leads" value={salesConvertedLeads} icon={Target} color={COLORS.pink} trend={0} />
-          <MetricCard title="Sales Revenue" value={formatCurrency(totalSalesRevenue)} icon={IndianRupee} color={COLORS.secondary} trend={8.7} />
-          <MetricCard title="Total Calls" value={totalCalls} icon={Phone} color={COLORS.primary} trend={0} />
-          <MetricCard title="Connected Calls" value={connectedCalls} icon={PhoneCall} color={COLORS.success} trend={25} />
-          <MetricCard title="Not Connected" value={notConnected} icon={PhoneMissed} color={COLORS.danger} trend={0} />
-          <MetricCard title="Untouched Leads" value={untouchedLeads} icon={Inbox} color={COLORS.primary} trend={-5.8} />
-          <MetricCard title="Conversion Rate" value={`${salesConversionRate}%`} icon={Rocket} color={COLORS.primary} trend={0.18} />
-          <MetricCard title="Follow-ups Due" value={followUpsDue} icon={AlarmClock} color={COLORS.warning} trend={-33.3} />
+          <MetricCard title="Total Leads" value={totalLeads} icon={UserRound} color={COLORS.primary} />
+          <MetricCard title="Active Leads" value={activeLeads} icon={Flame} color={COLORS.warning} />
+          <MetricCard title="Closed Leads" value={closedLeads} icon={Award} color={COLORS.success} />
+          <MetricCard title="Paid & Closed" value={paidClosedLeads} icon={CheckCircle2} color={COLORS.success} />
+          <MetricCard title="Converted Leads" value={salesConvertedLeads} icon={Target} color={COLORS.pink} />
+          <MetricCard title="Sales Revenue" value={formatCurrency(totalSalesRevenue)} icon={IndianRupee} color={COLORS.secondary} />
+          <MetricCard title="1st Primary Course" value={formatCurrency(totalCourseRevenue)} icon={IndianRupee} color={COLORS.primary} />
+          <MetricCard title="Upsell Revenue" value={formatCurrency(totalUpsellRevenue)} icon={TrendingUp} color={COLORS.success} />
+          <MetricCard title="Total Calls" value={totalCalls} icon={Phone} color={COLORS.primary} />
+          <MetricCard title="Connected Calls" value={connectedCalls} icon={PhoneCall} color={COLORS.success} />
+          <MetricCard title="Not Connected" value={notConnected} icon={PhoneMissed} color={COLORS.danger} />
+          <MetricCard title="Untouched Leads" value={untouchedLeads} icon={Inbox} color={COLORS.primary} />
+          <MetricCard title="Conversion Rate" value={`${salesConversionRate}%`} icon={Rocket} color={COLORS.primary} />
+          <MetricCard title="Follow-ups Due" value={followUpsDue} icon={AlarmClock} color={COLORS.warning} />
         </div>
       ) : (
         <div className="perf-metric-grid">
-          <MetricCard title="Total Leads" value={totalLeads} icon={UserRound} color={COLORS.primary} trend={12.5} trendLabel="from last 30 days" />
-          <MetricCard title="Assigned Leads" value={assignedLeads} icon={UserPlus} color={COLORS.primary} trend={0} />
-          <MetricCard title="Unassigned Leads" value={unassignedLeads} icon={UserMinus} color={COLORS.danger} trend={0} />
-          <MetricCard title="Total Revenue" value={formatCurrency(totalAllRevenue)} icon={IndianRupee} color={COLORS.success} trend={8.7} />
-          <MetricCard title="Part Payment" value={formatCurrency(totalPartPayment)} icon={IndianRupee} color={COLORS.warning} trend={0} />
-          <MetricCard title="Full Payment" value={formatCurrency(totalFullPayment)} icon={ShieldCheck} color={COLORS.success} trend={0} />
-          <MetricCard title="Sales Revenue" value={formatCurrency(totalSalesRevenue)} icon={DollarSign} color={COLORS.secondary} trend={8.7} />
-          <MetricCard title="Recovery Team Revenue" value={formatCurrency(totalRecoveryRevenue)} icon={ShieldCheck} color={COLORS.pink} trend={10.5} />
-          <MetricCard title="Conversion Rate" value={`${allConversionRate}%`} icon={Rocket} color={COLORS.primary} trend={0.18} />
-          <MetricCard title="Total Calls" value={totalCalls} icon={Phone} color={COLORS.primary} trend={0} />
-          <MetricCard title="Connected Calls" value={connectedCalls} icon={PhoneCall} color={COLORS.success} trend={25} />
-          <MetricCard title="Not Connected" value={notConnected} icon={PhoneMissed} color={COLORS.danger} trend={0} />
-          <MetricCard title="Untouched Leads" value={untouchedLeads} icon={Inbox} color={COLORS.primary} trend={-5.8} />
-          <MetricCard title="Follow-ups Due" value={followUpsDue} icon={AlarmClock} color={COLORS.warning} trend={-33.3} />
+          <MetricCard title="Total Leads" value={totalLeads} icon={UserRound} color={COLORS.primary} />
+          <MetricCard title="Assigned Leads" value={assignedLeads} icon={UserPlus} color={COLORS.primary} />
+          <MetricCard title="Unassigned Leads" value={unassignedLeads} icon={UserMinus} color={COLORS.danger} />
+          <MetricCard title="Total Revenue" value={formatCurrency(totalAllRevenue)} icon={IndianRupee} color={COLORS.success} />
+          <MetricCard title="Part Payment" value={formatCurrency(totalPartPayment)} icon={IndianRupee} color={COLORS.warning} />
+          <MetricCard title="Full Payment" value={formatCurrency(totalFullPayment)} icon={ShieldCheck} color={COLORS.success} />
+          <MetricCard title="Sales Revenue" value={formatCurrency(totalSalesRevenue)} icon={DollarSign} color={COLORS.secondary} />
+          <MetricCard title="1st Primary Course" value={formatCurrency(totalCourseRevenue)} icon={IndianRupee} color={COLORS.primary} />
+          <MetricCard title="Upsell Revenue" value={formatCurrency(totalUpsellRevenue)} icon={TrendingUp} color={COLORS.success} />
+          <MetricCard title="Recovery Team Revenue" value={formatCurrency(totalRecoveryRevenue)} icon={ShieldCheck} color={COLORS.pink} />
+          <MetricCard title="Conversion Rate" value={`${allConversionRate}%`} icon={Rocket} color={COLORS.primary} />
+          <MetricCard title="Total Calls" value={totalCalls} icon={Phone} color={COLORS.primary} />
+          <MetricCard title="Connected Calls" value={connectedCalls} icon={PhoneCall} color={COLORS.success} />
+          <MetricCard title="Not Connected" value={notConnected} icon={PhoneMissed} color={COLORS.danger} />
+          <MetricCard title="Untouched Leads" value={untouchedLeads} icon={Inbox} color={COLORS.primary} />
+          <MetricCard title="Follow-ups Due" value={followUpsDue} icon={AlarmClock} color={COLORS.warning} />
         </div>
       )}
 
@@ -770,6 +876,22 @@ export default function PerformanceDashboard({
                         <div className="perf-tp-stat-label">Revenue</div>
                         <div className="perf-tp-stat-dots"></div>
                         <div className="perf-tp-stat-value">{formatCurrency(totalRevenue)}</div>
+                      </div>
+                    )}
+                    {user.department === 'SALES' && (
+                      <div className="perf-tp-stat-row">
+                        <div className="perf-tp-stat-icon purple"><IndianRupee /></div>
+                        <div className="perf-tp-stat-label">1st Primary Course</div>
+                        <div className="perf-tp-stat-dots"></div>
+                        <div className="perf-tp-stat-value">{formatCurrency(totalCourseRevenue)}</div>
+                      </div>
+                    )}
+                    {user.department === 'SALES' && (
+                      <div className="perf-tp-stat-row">
+                        <div className="perf-tp-stat-icon green"><TrendingUp /></div>
+                        <div className="perf-tp-stat-label">Upsell</div>
+                        <div className="perf-tp-stat-dots"></div>
+                        <div className="perf-tp-stat-value">{formatCurrency(totalUpsellRevenue)}</div>
                       </div>
                     )}
                     {user.department === 'SALES' && (
@@ -938,7 +1060,9 @@ export default function PerformanceDashboard({
             <h3 style={{ margin: 0, fontSize: '1rem', color: 'var(--text-primary)', display: 'flex', alignItems: 'center', gap: '8px' }}>
               <Trophy size={16} color="#fbbf24" /> Top 5 Performers
             </h3>
-            <button className="perf-filter-btn">View All</button>
+            <button className="perf-filter-btn" onClick={() => setShowAllPerformers(prev => !prev)}>
+              {showAllPerformers ? 'Show Top 5' : 'View All'}
+            </button>
           </div>
           <div style={{ overflowX: 'auto' }}>
             <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.8rem' }}>
@@ -950,13 +1074,15 @@ export default function PerformanceDashboard({
                   <th style={{ padding: '12px 8px', fontWeight: 500 }}>Total Leads</th>
                   <th style={{ padding: '12px 8px', fontWeight: 500 }}>Connected Calls</th>
                   <th style={{ padding: '12px 8px', fontWeight: 500 }}>Closed Leads</th>
-                  <th style={{ padding: '12px 8px', fontWeight: 500 }}>Revenue</th>
+                  <th style={{ padding: '12px 8px', fontWeight: 500 }}>1st Course</th>
+                  <th style={{ padding: '12px 8px', fontWeight: 500 }}>Upsell</th>
+                  <th style={{ padding: '12px 8px', fontWeight: 500 }}>Total Amount</th>
                   <th style={{ padding: '12px 8px', fontWeight: 500 }}>Recovery</th>
                   <th style={{ padding: '12px 8px', fontWeight: 500 }}>Conversion %</th>
                 </tr>
               </thead>
               <tbody>
-                {execStats.slice(0, 5).map((e, i: number) => (
+                {(showAllPerformers ? execStats : execStats.slice(0, 5)).map((e, i: number) => (
                   <tr key={e.id} style={{ borderBottom: '1px solid var(--card-border)' }}>
                     <td style={{ padding: '12px 8px' }}>
                       <div className={`rank-badge ${i === 0 ? 'rank-1' : i === 1 ? 'rank-2' : i === 2 ? 'rank-3' : 'rank-other'}`}>
@@ -968,7 +1094,9 @@ export default function PerformanceDashboard({
                     <td style={{ padding: '12px 8px', color: 'var(--text-secondary)' }}>{e.leads}</td>
                     <td style={{ padding: '12px 8px', color: 'var(--success)' }}>{e.connected}</td>
                     <td style={{ padding: '12px 8px', color: 'var(--success)' }}>{e.closed}</td>
-                    <td style={{ padding: '12px 8px', color: '#3b82f6' }}>{e.revStr}</td>
+                    <td style={{ padding: '12px 8px', color: '#60a5fa' }}>{e.courseStr}</td>
+                    <td style={{ padding: '12px 8px', color: '#34d399' }}>{e.upsellStr}</td>
+                    <td style={{ padding: '12px 8px', color: '#3b82f6', fontWeight: 600 }}>{e.revStr}</td>
                     <td style={{ padding: '12px 8px', color: '#a855f7' }}>{e.recStr}</td>
                     <td style={{ padding: '12px 8px', color: 'var(--text-secondary)' }}>{e.conversion}%</td>
                   </tr>
@@ -1117,14 +1245,14 @@ export default function PerformanceDashboard({
                     <XAxis dataKey="name" stroke='var(--text-muted)' fontSize={11} tickLine={false} axisLine={false} />
                     <YAxis stroke='var(--text-muted)' fontSize={10} tickLine={false} axisLine={false} tickFormatter={(v) => `₹${v/1000}k`} />
                     <RechartsTooltip cursor={{ fill: 'var(--card-border)' }} contentStyle={{ background: 'var(--card-bg)', border: '1px solid var(--card-border)', borderRadius: '8px' }} formatter={(val) => formatCurrency(Number(val))} />
-                    <Bar dataKey="revenue" fill="#22c55e" radius={[4, 4, 0, 0]} barSize={40} label={{ position: 'top', fill: '#f8fafc', fontSize: 12, fontWeight: 700, formatter: (val) => `₹${(Number(val || 0)/1000).toFixed(1)} K` }} />
+                    <Bar dataKey="recovery" fill="#22c55e" radius={[4, 4, 0, 0]} barSize={40} label={{ position: 'top', fill: '#f8fafc', fontSize: 12, fontWeight: 700, formatter: (val) => `₹${(Number(val || 0)/1000).toFixed(1)} K` }} />
                   </BarChart>
                 </ResponsiveContainer>
               </div>
               <div className="premium-chart-footer">
                 <div className="premium-chart-footer-left">
                   <div className="premium-chart-icon green" style={{ width: 24, height: 24 }}><DollarSign size={12} /></div>
-                  Total Revenue <span className="premium-chart-footer-val">{formatCurrency(execStats.filter(e => e.department === 'RECOVERY').reduce((sum, e) => sum + e.revenue, 0))}</span>
+                  Total Revenue <span className="premium-chart-footer-val">{formatCurrency(execStats.filter(e => e.department === 'RECOVERY').reduce((sum, e) => sum + e.recovery, 0))}</span>
                 </div>
               </div>
             </div>

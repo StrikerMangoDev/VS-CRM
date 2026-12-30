@@ -12,15 +12,15 @@ export type LeadQuery = {
   idFrom?: string; idTo?: string; assignment?: string; ids?: string[]; analytics?: boolean; moduleId?:string; departmentId?:string
   portalColumn?: string; portalValue?: string
 }
-export const leadInclude = { assignments: { include: { user: { select: { id: true, name: true, department: true, subTeam: true, mainDepartment: true } } } }, callRecords: { orderBy: { createdAt: 'desc' as const }, take: 1 } } satisfies Prisma.LeadInclude
+export const leadInclude = { assignments: { include: { user: { select: { id: true, name: true, department: true, subTeam: true, mainDepartment: true } } } }, callRecords: { orderBy: { createdAt: 'desc' as const }, take: 1 }, upsells: { orderBy: { createdAt: 'asc' as const } } } satisfies Prisma.LeadInclude
 export type LeadRow = Prisma.LeadGetPayload<{ include: typeof leadInclude }> & { webinarAttendanceCount?: number }
 export type LeadOptions = { webinars: string[]; states: string[]; calls: string[] }
 export type LeadPage = { rows: LeadRow[]; total: number; page: number; size: number; options: LeadOptions; revision: string }
 export type LeadBulkOption = Pick<LeadRow,'id'|'uniqueId'|'webinarId'|'webinarName'|'paymentStatus'> & {assignments:{user:{id:string;name:string;department:string}}[]}
 export const dashboardLeadSelect = {
-  id:true,webinarId:true,webinarName:true,state:true,callStatus:true,paymentStatus:true,totalPayment:true,partPaymentAmount:true,fullPaymentAmount:true,salesAmount:true,recoveryAmount:true,amount1:true,amount2:true,amount3:true,
+  id:true,webinarId:true,webinarName:true,state:true,callStatus:true,paymentStatus:true,totalPayment:true,partPaymentAmount:true,fullPaymentAmount:true,salesAmount:true,recoveryAmount:true,amount1:true,amount2:true,amount3:true,amount1Date:true,amount2Date:true,amount3Date:true,amount1ById:true,amount1ByName:true,amount2ById:true,amount2ByName:true,amount3ById:true,amount3ByName:true,courseType:true,
   createdAt:true,updatedAt:true,updateStatusDate:true,paymentDate:true,nextFollowUpDate:true,leadStatus:true,currentModuleId:true,whatsappJoined:true,enrollmentCompleted:true,lmsAccessGranted:true,accessStatus:true,recoveryAssignedAt:true,
-  assignments:leadInclude.assignments,callRecords:{orderBy:{createdAt:'desc' as const},take:1,select:{createdAt:true,duration:true,userId:true}},
+  assignments:leadInclude.assignments,callRecords:{orderBy:{createdAt:'desc' as const},take:1,select:{createdAt:true,duration:true,userId:true}},upsells:leadInclude.upsells,
 } satisfies Prisma.LeadSelect
 export type DashboardLead = Prisma.LeadGetPayload<{select:typeof dashboardLeadSelect}>
 export type WebinarStats = {webinar:string;untouched:number;connected:number;notConnected:number;followUps:number;todayFollowUps:number;totalTechnical:number;whatsappPending:number;welcomePending:number;lmsPending:number}
@@ -145,7 +145,23 @@ export async function queryLeadPage(q: LeadQuery): Promise<LeadPage> {
     const [count]=await tx.$queryRaw<{count:number}[]>(Prisma.sql`SELECT count(*)::int AS count FROM "Lead" l ${where(conditions)}`)
     const page=Math.min(requested,Math.max(1,Math.ceil(count.count/size)))
     const ids=await tx.$queryRaw<{id:string}[]>(Prisma.sql`SELECT l.id FROM "Lead" l ${where(conditions)} ORDER BY ${order(q)} LIMIT ${size} OFFSET ${(page-1)*size}`)
-    const records=await tx.lead.findMany({where:{id:{in:ids.map(r=>r.id)}},include:leadInclude})
+    const leadIds = ids.map(r=>r.id)
+    const baseRecords=leadIds.length ? await tx.lead.findMany({where:{id:{in:leadIds}}}) : []
+    const assignmentRows=leadIds.length ? await tx.assignment.findMany({where:{leadId:{in:leadIds}},include:{user:{select:{id:true,name:true,department:true,subTeam:true,mainDepartment:true}}}}) : []
+    const callRows=leadIds.length ? await tx.callRecord.findMany({where:{leadId:{in:leadIds}},orderBy:{createdAt:'desc'},distinct:['leadId']}) : []
+    const upsellRows=leadIds.length ? await tx.leadUpsell.findMany({where:{leadId:{in:leadIds}},orderBy:{createdAt:'asc'}}) : []
+    const assignmentsByLead = new Map<string, typeof assignmentRows>()
+    for (const a of assignmentRows) { const list = assignmentsByLead.get(a.leadId) || []; list.push(a); assignmentsByLead.set(a.leadId, list) }
+    const callsByLead = new Map<string, typeof callRows>()
+    for (const c of callRows) { const list = callsByLead.get(c.leadId) || []; list.push(c); callsByLead.set(c.leadId, list) }
+    const upsellsByLead = new Map<string, typeof upsellRows>()
+    for (const u of upsellRows) { const list = upsellsByLead.get(u.leadId) || []; list.push(u); upsellsByLead.set(u.leadId, list) }
+    const records: LeadRow[] = baseRecords.map(r => ({
+      ...r,
+      assignments: assignmentsByLead.get(r.id) || [],
+      callRecords: callsByLead.get(r.id) || [],
+      upsells: upsellsByLead.get(r.id) || [],
+    }))
     const byId=new Map(records.map(r=>[r.id,r]))
     const attendance=await tx.webinarAttendance.findMany({where:{email:{in:records.flatMap(r=>r.email?[r.email.toLowerCase().trim()]:[])}},select:{email:true,webinarId:true,webinarDay:true},distinct:['email','webinarId','webinarDay']})
     const days=new Map<string,Set<string>>()

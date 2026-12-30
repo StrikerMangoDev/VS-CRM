@@ -42,7 +42,7 @@ export async function getPerformanceData() {
       ]
     }
   } else {
-    // Executive sees only their own leads (both CRM assigned and Extra Dialer calls)
+    // Executive sees their own assigned leads, Extra Dialer calls, and leads where they recorded payments
     whereClause = {
       OR: [
         {
@@ -56,6 +56,21 @@ export async function getPerformanceData() {
           callRecords: {
             some: {
               userId: user.id
+            }
+          }
+        },
+        { amount1ById: user.id },
+        { amount2ById: user.id },
+        { amount3ById: user.id },
+        {
+          upsells: {
+            some: {
+              OR: [
+                { createdBy: user.id },
+                { amount1ById: user.id },
+                { amount2ById: user.id },
+                { amount3ById: user.id },
+              ]
             }
           }
         }
@@ -78,6 +93,9 @@ export async function getPerformanceData() {
             }
           }
         }
+      },
+      upsells: {
+        orderBy: { createdAt: 'asc' }
       },
       
       

@@ -70,6 +70,16 @@ export async function requireLeadAccess(leadId: string, management = false) {
   return user
 }
 
+export async function requireTechnicalLeadAccess(leadId: string) {
+  const user = await requireSales(false)
+  if (user.role === 'ADMIN' || user.department === 'TECHNICAL' || user.department === 'ALL') {
+    const lead = await prisma.lead.findUnique({ where: { id: leadId }, select: { id: true } })
+    if (!lead) throw new Error('Lead not found')
+    return user
+  }
+  return requireLeadAccess(leadId, false)
+}
+
 export async function requireIssueAccess(issueId: string) {
   const user = await requireSales()
   const issue = await prisma.issue.findUnique({ where: { id: issueId }, include: { creator: { select: safeUserSelect } } })

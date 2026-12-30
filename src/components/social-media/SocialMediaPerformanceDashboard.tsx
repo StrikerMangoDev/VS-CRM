@@ -33,6 +33,23 @@ const CustomDateInput = forwardRef<HTMLButtonElement,DateButtonProps>(({ value, 
 ));
 CustomDateInput.displayName = 'CustomDateInput';
 
+function isWithinDateRange(dateValue: string | Date | null | undefined, startDate: Date | null, endDate: Date | null) {
+  if (!startDate && !endDate) return true;
+  if (!dateValue) return false;
+  const target = new Date(dateValue);
+  if (startDate) {
+    const start = new Date(startDate);
+    start.setHours(0, 0, 0, 0);
+    if (target < start) return false;
+  }
+  if (endDate) {
+    const end = new Date(endDate);
+    end.setHours(23, 59, 59, 999);
+    if (target > end) return false;
+  }
+  return true;
+}
+
 export default function SocialMediaPerformanceDashboard({ 
   initialContent = [], 
   initialTasks = [], 
@@ -57,18 +74,16 @@ export default function SocialMediaPerformanceDashboard({
     return initialTasks.filter((t) => {
       // Date filter based on assigningDate or createdAt
       const dateStr = t.assigningDate || (t.createdAt ? new Date(t.createdAt).toISOString().split('T')[0] : null);
-      if (dateStr) {
-        const tDate = new Date(dateStr);
-        if (filterStartDate && tDate < filterStartDate) return false;
-        if (filterEndDate && tDate > filterEndDate) return false;
-      }
+      if (dateStr && !isWithinDateRange(dateStr, filterStartDate, filterEndDate)) return false;
       
       // Team filter
-      if (filterTeam !== 'All' && t.assignedDepartment !== filterTeam) return false;
+      if (filterTeam === 'Graphics Team' && (!t.assignedDepartment || !t.assignedDepartment.toLowerCase().includes('graphic'))) return false;
+      if (filterTeam === 'Editing Team' && (!t.assignedDepartment || !t.assignedDepartment.toLowerCase().includes('edit'))) return false;
+      if (filterTeam === 'Posting Team') return false;
 
       // Executive isolation
       if (!user.isAdmin && !user.isTL) {
-        if (t.assignedToId && t.assignedToId !== user.id) return false;
+        if (t.assignedToId !== user.id) return false;
       }
 
       // Admin/TL Specific Filters
@@ -83,19 +98,18 @@ export default function SocialMediaPerformanceDashboard({
   // Filter Ad Creatives dynamically
   const filteredAdCreatives = useMemo(() => {
     return initialAdCreatives.filter((ac) => {
-      if (ac.createdAt) {
-        const acDate = new Date(ac.createdAt);
-        if (filterStartDate && acDate < filterStartDate) return false;
-        if (filterEndDate && acDate > filterEndDate) return false;
-      }
+      if (ac.createdAt && !isWithinDateRange(ac.createdAt, filterStartDate, filterEndDate)) return false;
+
+      // Team filter
+      if (filterTeam === 'Graphics Team' && ac.mediaType !== 'Graphics') return false;
+      if (filterTeam === 'Editing Team' && ac.mediaType !== 'Video') return false;
+      if (filterTeam === 'Posting Team') return false;
 
       // Executive isolation
       if (!user.isAdmin && !user.isTL) {
-        const matchesId = ac.editorId && ac.editorId === user.id;
-        const matchesName = ac.editorName && user.name && ac.editorName.toLowerCase().includes(user.name.toLowerCase());
-        if (ac.editorId || ac.editorName) {
-          if (!matchesId && !matchesName) return false;
-        }
+        const matchesId = ac.editorId === user.id;
+        const matchesName = Boolean(ac.editorName && user.name && ac.editorName.toLowerCase().includes(user.name.toLowerCase()));
+        if (!matchesId && !matchesName) return false;
       }
 
       // Admin/TL Specific Filters
@@ -107,15 +121,13 @@ export default function SocialMediaPerformanceDashboard({
 
       return true;
     });
-  }, [initialAdCreatives, filterStartDate, filterEndDate, filterEditor, user]);
+  }, [initialAdCreatives, filterStartDate, filterEndDate, filterTeam, filterEditor, user]);
 
   // Filter content dynamically on client side
   const filteredContent = useMemo(() => {
     return initialContent.filter((c) => {
       // Date filter
-      const cDate = new Date(c.createdAt);
-      if (filterStartDate && cDate < filterStartDate) return false;
-      if (filterEndDate && cDate > filterEndDate) return false;
+      if (!isWithinDateRange(c.createdAt, filterStartDate, filterEndDate)) return false;
       
       if (filterChannel !== 'All' && c.channel !== filterChannel) return false;
       if (filterFormat !== 'All' && c.format !== filterFormat) return false;
@@ -174,7 +186,7 @@ export default function SocialMediaPerformanceDashboard({
 
       // Executive isolation
       if (!user.isAdmin && !user.isTL) {
-        if (c.graphicDesignerId && c.graphicDesignerId !== user.id) return sum;
+        if (c.graphicDesignerId !== user.id) return sum;
       }
 
       const count = parseInt(c.graphicsCount || '0', 10);
@@ -187,7 +199,7 @@ export default function SocialMediaPerformanceDashboard({
     return filteredContent.reduce((sum, c) => {
       // Executive isolation
       if (!user.isAdmin && !user.isTL) {
-        if (c.graphicDesignerId && c.graphicDesignerId !== user.id) return sum;
+        if (c.graphicDesignerId !== user.id) return sum;
       }
 
       const count = parseInt(c.thumbnailCount || '0', 10);
@@ -195,16 +207,17 @@ export default function SocialMediaPerformanceDashboard({
     }, 0);
   }, [filteredContent, user]);
 
-  // 3. Ad Creative Count: total ad creative records
+  // 3. Ad Creative Count: total graphics ad creative records
   const totalAdCreativeCount = useMemo(() => {
-    return filteredAdCreatives.length;
+    return filteredAdCreatives.filter(ac => ac.mediaType === 'Graphics').length;
   }, [filteredAdCreatives]);
 
-  // 4. Other Task Count: sum of graphicsCount in task sheet
+  // 4. Other Task Count: sum of graphicsCount in task sheet for Graphics team
   const totalOtherTaskCount = useMemo(() => {
     return filteredTasks.reduce((sum, t) => {
+      if (t.assignedDepartment && !t.assignedDepartment.toLowerCase().includes('graphic')) return sum;
       const count = parseInt(t.graphicsCount || '0', 10);
-      return sum + (isNaN(count) ? 0 : count);
+      return sum + (isNaN(count) || count <= 0 ? 1 : count);
     }, 0);
   }, [filteredTasks]);
 
@@ -219,7 +232,7 @@ export default function SocialMediaPerformanceDashboard({
 
       // Executive isolation
       if (!user.isAdmin && !user.isTL) {
-        if (c.editorId && c.editorId !== user.id) return false;
+        if (c.editorId !== user.id) return false;
       }
 
       const fmt = (c.format || '').toLowerCase();
@@ -237,7 +250,7 @@ export default function SocialMediaPerformanceDashboard({
 
       // Executive isolation
       if (!user.isAdmin && !user.isTL) {
-        if (c.editorId && c.editorId !== user.id) return false;
+        if (c.editorId !== user.id) return false;
       }
 
       const fmt = (c.format || '').toLowerCase();
@@ -247,25 +260,17 @@ export default function SocialMediaPerformanceDashboard({
 
   const totalVideoCount = longVideoCount + shortVideoCount;
 
-  // 3. Ad Creative Count (for editor)
+  // 3. Ad Creative Count (for editor - Video ad creatives)
   const editorAdCreativeCount = useMemo(() => {
-    return filteredAdCreatives.filter((ac) => {
-      if (!user.isAdmin && !user.isTL) {
-        const matchesId = ac.editorId && ac.editorId === user.id;
-        const matchesName = ac.editorName && user.name && ac.editorName.toLowerCase().includes(user.name.toLowerCase());
-        if (ac.editorId || ac.editorName) {
-          if (!matchesId && !matchesName) return false;
-        }
-      }
-      return true;
-    }).length;
-  }, [filteredAdCreatives, user]);
+    return filteredAdCreatives.filter((ac) => ac.mediaType === 'Video').length;
+  }, [filteredAdCreatives]);
 
   // 4. Other Task Count (task sheet sum of graphicsCount / records for editor)
   const editorOtherTaskCount = useMemo(() => {
     return filteredTasks.reduce((sum, t) => {
+      if (t.assignedDepartment && !t.assignedDepartment.toLowerCase().includes('edit')) return sum;
       if (!user.isAdmin && !user.isTL) {
-        if (t.assignedToId && t.assignedToId !== user.id) return sum;
+        if (t.assignedToId !== user.id) return sum;
       }
       const count = parseInt(t.graphicsCount || '0', 10);
       return sum + (isNaN(count) || count <= 0 ? 1 : count);
@@ -283,25 +288,17 @@ export default function SocialMediaPerformanceDashboard({
                          ['Post', 'Carousel', 'Carousels', 'Story', 'Community Post', 'Banners', 'Logo'].includes(c.format);
       if (isGraphics) return false;
       if (!user.isAdmin && !user.isTL) {
-        if (c.editorId && c.editorId !== user.id) return false;
+        if (c.editorId !== user.id) return false;
       }
       return c.approvalStatus === 'Approved';
     }).length;
 
-    const appAds = filteredAdCreatives.filter((ac) => {
-      if (!user.isAdmin && !user.isTL) {
-        const matchesId = ac.editorId && ac.editorId === user.id;
-        const matchesName = ac.editorName && user.name && ac.editorName.toLowerCase().includes(user.name.toLowerCase());
-        if (ac.editorId || ac.editorName) {
-          if (!matchesId && !matchesName) return false;
-        }
-      }
-      return ac.approval === 'Approved';
-    }).length;
+    const appAds = filteredAdCreatives.filter((ac) => ac.mediaType === 'Video' && ac.approval === 'Approved').length;
 
     const appTasks = filteredTasks.filter((t) => {
+      if (t.assignedDepartment && !t.assignedDepartment.toLowerCase().includes('edit')) return false;
       if (!user.isAdmin && !user.isTL) {
-        if (t.assignedToId && t.assignedToId !== user.id) return false;
+        if (t.assignedToId !== user.id) return false;
       }
       return t.status === 'Completed' || t.status === 'Approved';
     }).reduce((sum, t) => {
@@ -353,40 +350,52 @@ export default function SocialMediaPerformanceDashboard({
 
   // Content Trend over time
   const trendData = useMemo(() => {
-    const dates = filteredContent.reduce<Record<string,{ date: string; created: number; approved: number; published: number; }>>((acc, curr) => {
-      const date = new Date(curr.createdAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
-      if (!acc[date]) acc[date] = { date, created: 0, approved: 0, published: 0 };
-      acc[date].created += 1;
-      if (curr.approvalStatus === 'Approved') acc[date].approved += 1;
-      if (curr.uploadingStatus === 'Published') acc[date].published += 1;
+    const dates = filteredContent.reduce<Record<string,{ sortKey: string; date: string; created: number; approved: number; published: number; }>>((acc, curr) => {
+      const d = new Date(curr.createdAt);
+      const sortKey = d.toISOString().slice(0, 10);
+      const date = d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+      if (!acc[sortKey]) acc[sortKey] = { sortKey, date, created: 0, approved: 0, published: 0 };
+      acc[sortKey].created += 1;
+      if (curr.approvalStatus === 'Approved') acc[sortKey].approved += 1;
+      if (curr.uploadingStatus === 'Published') acc[sortKey].published += 1;
       return acc;
     }, {});
     
-    return Object.values(dates).sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime()).slice(-14); // last 14 days
+    return Object.values(dates).sort((a, b) => a.sortKey.localeCompare(b.sortKey)).slice(-14); // last 14 days
   }, [filteredContent]);
 
-  // Top Performers (Editors)
+  // Top Performers (Editors, Graphic Designers, Ad Creatives & Tasks)
   const topPerformers = useMemo(() => {
-    const editorStats = filteredContent.reduce<Record<string,{ id: string; name: string; total: number; approved: number; published: number; }>>((acc, curr) => {
-      if (!curr.editor) return acc;
-      const id = curr.editor.id;
-      if (!acc[id]) {
-        acc[id] = {
-          id,
-          name: curr.editor.name,
-          total: 0,
-          approved: 0,
-          published: 0
-        };
-      }
-      acc[id].total += 1;
-      if (curr.approvalStatus === 'Approved') acc[id].approved += 1;
-      if (curr.uploadingStatus === 'Published') acc[id].published += 1;
-      return acc;
-    }, {});
+    const stats: Record<string,{ id: string; name: string; total: number; approved: number; published: number; }> = {};
+    const ensure = (id: string, name: string) => {
+      if (!stats[id]) stats[id] = { id, name, total: 0, approved: 0, published: 0 };
+    };
+    filteredContent.forEach((curr) => {
+      const isGraphics = curr.uniqueId?.startsWith('GP-') || curr.format === 'Graphics Task';
+      const person = isGraphics ? (curr.graphicDesigner || curr.editor) : (curr.editor || curr.graphicDesigner);
+      if (!person) return;
+      ensure(person.id, person.name);
+      stats[person.id].total += 1;
+      if (curr.approvalStatus === 'Approved') stats[person.id].approved += 1;
+      if (curr.uploadingStatus === 'Published') stats[person.id].published += 1;
+    });
+    filteredAdCreatives.forEach((ac) => {
+      const id = ac.editor?.id || ac.editorId;
+      const name = ac.editor?.name || ac.editorName;
+      if (!id || !name) return;
+      ensure(id, name);
+      stats[id].total += 1;
+      if (ac.approval === 'Approved') stats[id].approved += 1;
+    });
+    filteredTasks.forEach((t) => {
+      if (!t.assignedTo) return;
+      ensure(t.assignedTo.id, t.assignedTo.name);
+      stats[t.assignedTo.id].total += 1;
+      if (t.status === 'Completed' || t.status === 'Approved') stats[t.assignedTo.id].approved += 1;
+    });
 
-    return Object.values(editorStats).sort((a, b) => b.approved - a.approved).slice(0, 5);
-  }, [filteredContent]);
+    return Object.values(stats).sort((a, b) => b.approved - a.approved || b.total - a.total).slice(0, 5);
+  }, [filteredContent, filteredAdCreatives, filteredTasks]);
 
   // Channel Breakdown
   const channelData = useMemo(() => {
@@ -408,22 +417,24 @@ export default function SocialMediaPerformanceDashboard({
   
   // Posting Trend over time (for Posting Team)
   const postingTrendData = useMemo(() => {
-    const dates = filteredContent.reduce<Record<string,{ date: string; published: number; scheduled: number; due: number; }>>((acc, curr) => {
+    const dates = filteredContent.reduce<Record<string,{ sortKey: string; date: string; published: number; scheduled: number; due: number; }>>((acc, curr) => {
       const targetDate = curr.uploadingDate || curr.postOnDate || curr.createdAt;
       if (!targetDate) return acc;
-      const date = new Date(targetDate).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
-      if (!acc[date]) acc[date] = { date, published: 0, scheduled: 0, due: 0 };
+      const d = new Date(targetDate);
+      const sortKey = d.toISOString().slice(0, 10);
+      const date = d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+      if (!acc[sortKey]) acc[sortKey] = { sortKey, date, published: 0, scheduled: 0, due: 0 };
       if (isItemFullyUploaded(curr)) {
-        acc[date].published += 1;
+        acc[sortKey].published += 1;
       } else if (curr.uploadingStatus === 'Scheduled') {
-        acc[date].scheduled += 1;
+        acc[sortKey].scheduled += 1;
       } else {
-        acc[date].due += 1;
+        acc[sortKey].due += 1;
       }
       return acc;
     }, {});
     
-    return Object.values(dates).sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime()).slice(-14);
+    return Object.values(dates).sort((a, b) => a.sortKey.localeCompare(b.sortKey)).slice(-14);
   }, [filteredContent]);
 
   // Channel Posting Activity

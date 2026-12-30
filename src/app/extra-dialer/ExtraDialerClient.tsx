@@ -38,7 +38,7 @@ export default function ExtraDialerClient({ initialPage }: { initialPage: CallPa
   useCallRecordings(calls, call => setCalls(rows => rows.map(row => row.id === call.id ? { ...row, ...call } : row)))
   useCallRecordings(historyLead?.callRecords || [], call => setHistoryLead(lead => lead ? { ...lead, callRecords: lead.callRecords.map(row => row.id === call.id ? { ...row, ...call } : row) } : lead))
   const [dialerQueue,setDialerQueue]=useState<LeadRow[]>([])
-  async function openHistory(lead:import('@prisma/client').Lead){try{const [callRecords,auditLogs]=await Promise.all([getCallLogsAction(lead.id),getLeadHistoryAction(lead.id)]);setHistoryLead({...lead,assignments:[],callRecords,auditLogs})}catch{toast.error('Unable to load lead history')}}
+  async function openHistory(lead:import('@prisma/client').Lead){try{const [callRecords,auditLogs]=await Promise.all([getCallLogsAction(lead.id),getLeadHistoryAction(lead.id)]);setHistoryLead({...lead,assignments:[],callRecords,auditLogs,upsells:[]})}catch{toast.error('Unable to load lead history')}}
 
   
   const [isCalling, setIsCalling] = useState(false)

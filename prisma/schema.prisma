@@ -112,7 +112,17 @@ model Lead {
   amount1           Float?
   amount2           Float?
   amount3           Float?
+  amount1Date       DateTime?
+  amount2Date       DateTime?
+  amount3Date       DateTime?
+  amount1ById       String?
+  amount1ByName     String?
+  amount2ById       String?
+  amount2ByName     String?
+  amount3ById       String?
+  amount3ByName     String?
   discount          Float?
+  courseType        String?  // "ASTRO" | "VASTU"
   salesAmount       Float?
   recoveryAmount    Float?
   paymentStatus     String   // "NO_PAYMENT", "PART_PAYMENT", "FULL_PAYMENT"
@@ -148,10 +158,40 @@ model Lead {
   actionLogs  ActionLog[]
   callRecords CallRecord[]
   auditLogs   AuditHistory[]
+  upsells     LeadUpsell[]
   @@index([mobileNumber, webinarId])
   @@index([email, webinarId])
   @@index([currentModuleId, createdAt])
   @@index([paymentStatus, paymentDate])
+}
+
+model LeadUpsell {
+  id          String    @id @default(cuid())
+  leadId      String
+  paymentFor  String    // "COURSE" | "CONSULTANCY" | "MALYAM_PRODUCT" | "VASTU_REPORT"
+  courseType  String?   // "ASTRO" | "VASTU" (when paymentFor === "COURSE")
+  amount      Float     @default(0)
+  amount1     Float?
+  amount2     Float?
+  amount3     Float?
+  amount1Date DateTime?
+  amount2Date DateTime?
+  amount3Date DateTime?
+  amount1ById   String?
+  amount1ByName String?
+  amount2ById   String?
+  amount2ByName String?
+  amount3ById   String?
+  amount3ByName String?
+  discount    Float?
+  note        String?
+  createdBy   String?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  lead        Lead      @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  @@index([leadId])
+  @@index([paymentFor])
 }
 
 model CustomColumn {

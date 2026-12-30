@@ -720,7 +720,7 @@ export default function SalesTable({ initialPage, webinarFilter, isAdmin = false
         </div>
       )}
       
-      <table style={{ width: '100%', minWidth: sheetName === 'SALES' ? '1800px' : '1500px', tableLayout: 'fixed', borderCollapse: 'collapse', borderSpacing: 0 }}>
+      <table style={{ width: '100%', minWidth: sheetName === 'SALES' ? '2300px' : '2000px', tableLayout: 'fixed', borderCollapse: 'collapse', borderSpacing: 0 }}>
         <thead style={{ position: 'sticky', top: 0, zIndex: 10, background: 'var(--background)', borderBottom: '1px solid var(--table-border)' }}>
           <tr style={{ height: '44px' }}>
             <th style={{ padding: '6px 12px', width: '40px', textAlign: 'left' }}>
@@ -739,7 +739,10 @@ export default function SalesTable({ initialPage, webinarFilter, isAdmin = false
             <th style={{ padding: '6px 12px', color: 'var(--text-muted)', fontWeight: 500, fontSize: '13px', textAlign: 'left', whiteSpace: 'nowrap', width: '150px' }}>CALL STATUS</th>
             <th style={{ padding: '6px 12px', color: 'var(--text-muted)', fontWeight: 500, fontSize: '13px', textAlign: 'left', whiteSpace: 'nowrap', width: '140px' }}>LAST CALL</th>
             <th style={{ padding: '6px 12px', color: 'var(--text-muted)', fontWeight: 500, fontSize: '13px', textAlign: 'left', whiteSpace: 'nowrap', width: '135px' }}>NEXT FOLLOW UP</th>
-            <th style={{ padding: '6px 12px', color: 'var(--text-muted)', fontWeight: 500, fontSize: '13px', textAlign: 'left', whiteSpace: 'nowrap', width: '110px' }}>TOTAL AMOUNT</th>
+            <th style={{ padding: '6px 12px', color: 'var(--text-muted)', fontWeight: 500, fontSize: '13px', textAlign: 'left', whiteSpace: 'nowrap', width: '150px' }}>COURSE AMOUNT</th>
+            <th style={{ padding: '6px 12px', color: 'var(--text-muted)', fontWeight: 500, fontSize: '13px', textAlign: 'left', whiteSpace: 'nowrap', width: '150px' }}>UPSELL AMOUNT</th>
+            <th style={{ padding: '6px 12px', color: 'var(--text-muted)', fontWeight: 500, fontSize: '13px', textAlign: 'left', whiteSpace: 'nowrap', width: '185px' }}>UPSELL CATEGORY</th>
+            <th style={{ padding: '6px 12px', color: 'var(--text-muted)', fontWeight: 500, fontSize: '13px', textAlign: 'left', whiteSpace: 'nowrap', width: '145px' }}>TOTAL AMOUNT</th>
             {sheetName === 'RECOVERY' && (
               <th style={{ padding: '6px 12px', color: 'var(--text-muted)', fontWeight: 500, fontSize: '13px', textAlign: 'center', whiteSpace: 'nowrap', width: '100px' }}>LOG STATUS</th>
             )}
@@ -1433,6 +1436,18 @@ function SalesLeadRow({
     : 'Unassigned';
 
   const total = (Number(lead.amount1) || 0) + (Number(lead.amount2) || 0) + (Number(lead.amount3) || 0)
+  const upsellsList = lead.upsells || []
+  const upsellAmount = upsellsList.reduce((sum, u) => sum + (Number(u.amount) || 0), 0)
+  const formatUpsellCategory = (u: { paymentFor: string; courseType?: string | null }) => {
+    if (u.paymentFor === 'COURSE') return u.courseType ? `Course (${u.courseType === 'VASTU' ? 'Vastu' : 'Astro'})` : 'Course'
+    if (u.paymentFor === 'CONSULTANCY') return 'Consultancy'
+    if (u.paymentFor === 'MALYAM_PRODUCT') return 'Malyam Product'
+    if (u.paymentFor === 'VASTU_REPORT') return 'Vastu Report'
+    return u.paymentFor
+  }
+  const upsellCategories = upsellsList.length > 0
+    ? Array.from(new Set(upsellsList.map(formatUpsellCategory))).join(', ')
+    : '-'
   
   const formatDate = (dateStr: string | Date | null) => {
     if (!dateStr) return '-'
@@ -1525,6 +1540,18 @@ function SalesLeadRow({
 
       <td style={{ color: 'var(--success)', fontWeight: 600, padding: '0 12px', verticalAlign: 'middle', fontSize: '14px' }}>
         ₹{total.toLocaleString()}
+      </td>
+
+      <td style={{ color: upsellAmount > 0 ? '#60a5fa' : 'var(--text-muted)', fontWeight: upsellAmount > 0 ? 600 : 400, padding: '0 12px', verticalAlign: 'middle', fontSize: '14px' }}>
+        ₹{upsellAmount.toLocaleString()}
+      </td>
+
+      <td style={{ color: upsellCategories !== '-' ? 'var(--text-primary)' : 'var(--text-muted)', padding: '0 12px', verticalAlign: 'middle', fontSize: '13px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: '185px' }} title={upsellCategories}>
+        {upsellCategories}
+      </td>
+
+      <td style={{ color: 'var(--text-primary)', fontWeight: 700, padding: '0 12px', verticalAlign: 'middle', fontSize: '14px' }}>
+        ₹{(total + upsellAmount).toLocaleString()}
       </td>
       
       {updaterDepartment === 'RECOVERY' && (

@@ -1,5 +1,5 @@
 'use server'
-import { requireUser,requireSales,requireLeadAccess } from '@/lib/auth'
+import { requireUser,requireSales,requireLeadAccess,requireTechnicalLeadAccess } from '@/lib/auth'
 import { getSessionCookie } from '@/lib/auth'
 
 
@@ -757,7 +757,7 @@ export async function bulkAssignLeadsAction(leadIds: string[], rawUserId: string
 export async function updateTechnicalStageAction(leadId: string, actionType: 'WHATSAPP' | 'LMS' | 'WELCOME') {
   return withLeadTransaction(async () => {
 
-  await requireLeadAccess(leadId, false);
+  await requireTechnicalLeadAccess(leadId);
 
   const data: import('@prisma/client').Prisma.LeadUncheckedUpdateInput = {}
   
@@ -780,7 +780,7 @@ export async function updateTechnicalStageAction(leadId: string, actionType: 'WH
 export async function updateWhatsAppStatusAction(leadId: string, joined: boolean) {
   return withLeadTransaction(async () => {
 
-  await requireLeadAccess(leadId, false);
+  await requireTechnicalLeadAccess(leadId);
 
   await prisma.lead.update({
     where: { id: leadId },
@@ -796,7 +796,7 @@ export async function updateWhatsAppStatusAction(leadId: string, joined: boolean
 export async function updateAccessDetailsAction(leadId: string, accessStatus: string, accessType: string | null) {
   return withLeadTransaction(async () => {
 
-  await requireLeadAccess(leadId, false);
+  await requireTechnicalLeadAccess(leadId);
 
   await prisma.lead.update({
     where: { id: leadId },
@@ -1130,6 +1130,8 @@ export async function updateLeadCompleteAction(
     amount2?: number | null
     amount3?: number | null
     discount?: number | null
+    courseType?: string | null
+    upsells?: { id?: string; paymentFor: string; courseType?: string | null; amount: number; amount1?: number | null; amount2?: number | null; amount3?: number | null; discount?: number | null; note?: string | null }[]
     totalPayment?: number
     updaterDepartment: string
     leadStatus?: string
@@ -1143,7 +1145,7 @@ export async function updateLeadCompleteAction(
   const actor = await requireLeadAccess(leadId);
   const existingLead = await prisma.lead.findUnique({ 
     where: { id: leadId },
-    include: { assignments: { include: { user: true } } }
+    include: { assignments: { include: { user: true } }, upsells: { orderBy: { createdAt: 'asc' } } }
   })
   if (!existingLead) throw new Error('Lead not found')
 
@@ -1169,6 +1171,114 @@ export async function updateLeadCompleteAction(
   if (data.mobileNumber !== undefined && !data.mobileNumber.trim()) throw new Error('Mobile number cannot be empty');
 
   if ([data.amount1, data.amount2, data.amount3, data.discount, data.totalPayment].some(n => n != null && (!Number.isFinite(n) || n < 0))) throw new Error('Invalid amount');
+  const isSuperAdmin = actor.role === 'ADMIN';
+  const resolveSlot = (
+    label: string,
+    incoming: number | null | undefined,
+    existing: number | null | undefined,
+    existingDate: Date | null | undefined,
+    existingById: string | null | undefined,
+    existingByName: string | null | undefined,
+    isAdminUser: boolean
+  ) => {
+    const oldNum = Number(existing) || 0;
+    const newNum = Number(incoming) || 0;
+    if (oldNum > 0 && newNum !== oldNum && !isAdminUser) {
+      throw new Error(`Forbidden: ${label} is locked. Only Admin can edit or delete it.`);
+    }
+    if (newNum <= 0) {
+      return { value: null, date: null, byId: null, byName: null };
+    }
+    const isChanged = newNum !== oldNum;
+    return {
+      value: newNum,
+      date: isChanged ? new Date() : (existingDate || new Date()),
+      byId: isChanged ? actor.id : (existingById || actor.id),
+      byName: isChanged ? actor.name : (existingByName || actor.name),
+    };
+  };
+
+  const amountSlots = [
+    { key: 'amount1' as const, dateKey: 'amount1Date' as const, byIdKey: 'amount1ById' as const, byNameKey: 'amount1ByName' as const, label: 'Amount 1', incoming: data.amount1, existing: existingLead.amount1, existingDate: existingLead.amount1Date, existingById: existingLead.amount1ById, existingByName: existingLead.amount1ByName },
+    { key: 'amount2' as const, dateKey: 'amount2Date' as const, byIdKey: 'amount2ById' as const, byNameKey: 'amount2ByName' as const, label: 'Amount 2', incoming: data.amount2, existing: existingLead.amount2, existingDate: existingLead.amount2Date, existingById: existingLead.amount2ById, existingByName: existingLead.amount2ByName },
+    { key: 'amount3' as const, dateKey: 'amount3Date' as const, byIdKey: 'amount3ById' as const, byNameKey: 'amount3ByName' as const, label: 'Amount 3', incoming: data.amount3, existing: existingLead.amount3, existingDate: existingLead.amount3Date, existingById: existingLead.amount3ById, existingByName: existingLead.amount3ByName },
+  ];
+  const resolvedAmounts: Partial<Record<'amount1' | 'amount2' | 'amount3', number | null>> = {};
+  const resolvedDates: Partial<Record<'amount1Date' | 'amount2Date' | 'amount3Date', Date | null>> = {};
+  const resolvedAttribution: Partial<Record<'amount1ById' | 'amount1ByName' | 'amount2ById' | 'amount2ByName' | 'amount3ById' | 'amount3ByName', string | null>> = {};
+  for (const slot of amountSlots) {
+    if (slot.incoming === undefined) continue;
+    const res = resolveSlot(slot.label, slot.incoming, slot.existing, slot.existingDate, slot.existingById, slot.existingByName, isSuperAdmin);
+    resolvedAmounts[slot.key] = res.value;
+    resolvedDates[slot.dateKey] = res.date;
+    resolvedAttribution[slot.byIdKey] = res.byId;
+    resolvedAttribution[slot.byNameKey] = res.byName;
+  }
+  if (data.courseType && !['ASTRO', 'VASTU'].includes(data.courseType)) throw new Error('Invalid course type');
+  const validPaymentFor = ['COURSE', 'CONSULTANCY', 'MALYAM_PRODUCT', 'VASTU_REPORT'];
+  const existingUpsellsById = new Map(existingLead.upsells.map(u => [u.id, u]));
+  const normalizedUpsells = data.upsells?.map(u => {
+    if (!validPaymentFor.includes(u.paymentFor)) throw new Error('Invalid upsell payment type');
+    const prevUpsell = u.id ? existingUpsellsById.get(u.id) : undefined;
+    const cType = u.paymentFor === 'COURSE' && u.courseType ? u.courseType : null;
+    if (cType && !['ASTRO', 'VASTU'].includes(cType)) throw new Error('Invalid upsell course type');
+
+    if (u.paymentFor === 'COURSE') {
+      const a1 = resolveSlot('Upsell Amount 1', u.amount1, prevUpsell?.amount1, prevUpsell?.amount1Date, prevUpsell?.amount1ById, prevUpsell?.amount1ByName, isSuperAdmin);
+      const a2 = resolveSlot('Upsell Amount 2', u.amount2, prevUpsell?.amount2, prevUpsell?.amount2Date, prevUpsell?.amount2ById, prevUpsell?.amount2ByName, isSuperAdmin);
+      const a3 = resolveSlot('Upsell Amount 3', u.amount3, prevUpsell?.amount3, prevUpsell?.amount3Date, prevUpsell?.amount3ById, prevUpsell?.amount3ByName, isSuperAdmin);
+      const disc = Number(u.discount || 0);
+      if ([a1.value, a2.value, a3.value, disc].some(n => n != null && (!Number.isFinite(n) || n < 0))) throw new Error('Invalid upsell amount');
+      const totalCourseAmt = Math.round(((a1.value || 0) + (a2.value || 0) + (a3.value || 0)) * 100) / 100;
+      return {
+        ...(u.id && prevUpsell ? { id: u.id } : {}),
+        leadId,
+        paymentFor: u.paymentFor,
+        courseType: cType,
+        amount: totalCourseAmt,
+        amount1: a1.value,
+        amount2: a2.value,
+        amount3: a3.value,
+        amount1Date: a1.date,
+        amount2Date: a2.date,
+        amount3Date: a3.date,
+        amount1ById: a1.byId,
+        amount1ByName: a1.byName,
+        amount2ById: a2.byId,
+        amount2ByName: a2.byName,
+        amount3ById: a3.byId,
+        amount3ByName: a3.byName,
+        discount: disc > 0 ? disc : null,
+        note: u.note ? u.note.trim() : null,
+        createdBy: prevUpsell?.createdBy || actor.id,
+      };
+    }
+
+    const amt = Number(u.amount || 0);
+    if (!Number.isFinite(amt) || amt < 0) throw new Error('Invalid upsell amount');
+    return {
+      ...(u.id && prevUpsell ? { id: u.id } : {}),
+      leadId,
+      paymentFor: u.paymentFor,
+      courseType: null,
+      amount: Math.round(amt * 100) / 100,
+      amount1: null,
+      amount2: null,
+      amount3: null,
+      amount1Date: null,
+      amount2Date: null,
+      amount3Date: null,
+      amount1ById: null,
+      amount1ByName: null,
+      amount2ById: null,
+      amount2ByName: null,
+      amount3ById: null,
+      amount3ByName: null,
+      discount: null,
+      note: u.note ? u.note.trim() : null,
+      createdBy: prevUpsell?.createdBy || actor.id,
+    };
+  });
   if (data.nextFollowUpDate && !Number.isFinite(data.nextFollowUpDate.getTime())) throw new Error('Invalid follow-up date');
 
   const dataToUpdate: import('@prisma/client').Prisma.LeadUncheckedUpdateInput = {
@@ -1180,10 +1290,13 @@ export async function updateLeadCompleteAction(
     nextFollowUpDate: data.nextFollowUpDate,
     remark1: data.remark1,
     remark2: data.remark2,
-    amount1: data.amount1,
-    amount2: data.amount2,
-    amount3: data.amount3,
+    amount1: resolvedAmounts.amount1 !== undefined ? resolvedAmounts.amount1 : data.amount1,
+    amount2: resolvedAmounts.amount2 !== undefined ? resolvedAmounts.amount2 : data.amount2,
+    amount3: resolvedAmounts.amount3 !== undefined ? resolvedAmounts.amount3 : data.amount3,
+    ...resolvedDates,
+    ...resolvedAttribution,
     discount: data.discount,
+    ...(data.courseType !== undefined ? { courseType: data.courseType || null } : {}),
     leadStatus: data.leadStatus,
     ...(data.whatsappTemplate !== undefined ? { whatsappTemplate: data.whatsappTemplate } : {})
   }
@@ -1194,6 +1307,9 @@ export async function updateLeadCompleteAction(
   const newAmount3 = data.amount3 !== undefined ? (Number(data.amount3) || 0) : (existingLead.amount3 || 0);
   const enteredAmounts = newAmount1 + newAmount2 + newAmount3;
   const isAmountsEdited = data.amount1 !== undefined || data.amount2 !== undefined || data.amount3 !== undefined;
+  const upsellsTotal = normalizedUpsells !== undefined
+    ? normalizedUpsells.reduce((sum, u) => sum + u.amount, 0)
+    : existingLead.upsells.reduce((sum, u) => sum + (u.amount || 0), 0);
 
   let dept = data.updaterDepartment;
   if (!dept || dept === 'ADMIN' || dept === 'TL') {
@@ -1213,14 +1329,14 @@ export async function updateLeadCompleteAction(
       dataToUpdate.recoveryAmount = 0;
     }
     const currentRecovery = dataToUpdate.recoveryAmount !== undefined ? (dataToUpdate.recoveryAmount as number) : (existingLead.recoveryAmount || 0);
-    const newTotal = (existingLead.partPaymentAmount || 0) + (existingLead.fullPaymentAmount || 0) + (existingLead.salesAmount || 0) + currentRecovery;
+    const newTotal = (existingLead.partPaymentAmount || 0) + (existingLead.fullPaymentAmount || 0) + (existingLead.salesAmount || 0) + currentRecovery + upsellsTotal;
     dataToUpdate.totalPayment = newTotal;
   } else if (dept === 'SALES') {
     if (isAmountsEdited) {
       dataToUpdate.salesAmount = enteredAmounts;
     }
     const currentSales = dataToUpdate.salesAmount !== undefined ? (dataToUpdate.salesAmount as number) : (existingLead.salesAmount || 0);
-    const newTotal = (existingLead.partPaymentAmount || 0) + (existingLead.fullPaymentAmount || 0) + currentSales + (existingLead.recoveryAmount || 0);
+    const newTotal = (existingLead.partPaymentAmount || 0) + (existingLead.fullPaymentAmount || 0) + currentSales + (existingLead.recoveryAmount || 0) + upsellsTotal;
     dataToUpdate.totalPayment = newTotal;
   } else {
     if (data.totalPayment !== undefined) {
@@ -1257,6 +1373,7 @@ export async function updateLeadCompleteAction(
     amount2: 'Amount 2',
     amount3: 'Amount 3',
     discount: 'Discount',
+    courseType: 'Course Type',
     totalPayment: 'Total Payment',
     leadStatus: 'Lead Status'
   }
@@ -1275,6 +1392,18 @@ export async function updateLeadCompleteAction(
       if (oldV !== newV) {
         changes.push({ field: label as string, oldVal: oldV || '-', newVal: newV || '-' })
       }
+    }
+  }
+
+  if (normalizedUpsells !== undefined) {
+    const oldUpsellsSummary = existingLead.upsells.map(u => `${u.paymentFor}${u.courseType ? `(${u.courseType})` : ''}:${u.amount}`).join(', ') || '-';
+    const newUpsellsSummary = normalizedUpsells.map(u => `${u.paymentFor}${u.courseType ? `(${u.courseType})` : ''}:${u.amount}`).join(', ') || '-';
+    if (oldUpsellsSummary !== newUpsellsSummary) {
+      changes.push({ field: 'Upsells', oldVal: oldUpsellsSummary, newVal: newUpsellsSummary });
+    }
+    await prisma.leadUpsell.deleteMany({ where: { leadId } });
+    if (normalizedUpsells.length > 0) {
+      await prisma.leadUpsell.createMany({ data: normalizedUpsells });
     }
   }
 
@@ -1298,7 +1427,18 @@ export async function updateLeadCompleteAction(
       amount1: true, 
       amount2: true, 
       amount3: true, 
-      discount: true, 
+      amount1Date: true,
+      amount2Date: true,
+      amount3Date: true,
+      amount1ById: true,
+      amount1ByName: true,
+      amount2ById: true,
+      amount2ByName: true,
+      amount3ById: true,
+      amount3ByName: true,
+      discount: true,
+      courseType: true,
+      upsells: { orderBy: { createdAt: 'asc' } },
       totalPayment: true, 
       salesAmount: true, 
       recoveryAmount: true, 

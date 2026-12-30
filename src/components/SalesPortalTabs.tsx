@@ -128,7 +128,7 @@ export default function SalesPortalTabs({
     </div>
 
       {activeTab === 'webinars' && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '16px', flex: 1, overflowY: 'auto', minHeight: 0, paddingRight: '4px' }}>
           {allWebinars.map(webinar => {
             const { untouched,connected,notConnected,followUps,todayFollowUps,totalTechnical,whatsappPending,welcomePending,lmsPending } = webinarStats.find(stat=>stat.webinar===webinar)!
 
@@ -276,7 +276,7 @@ export default function SalesPortalTabs({
       )}
 
       {activeTab === 'dashboard' && (
-        <div>
+        <div style={{ flex: 1, overflowY: 'auto', minHeight: 0 }}>
           {userRole === 'EXEC' ? (
             <PerformanceDashboard 
               initialLeads={filteredLeads} 

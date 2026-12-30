@@ -29,3 +29,4 @@ Thumbs.db
 deploy/runtime.json
 deploy/database-password
 deploy/administrator-login.txt
+local-quick-login.json

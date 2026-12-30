@@ -3,9 +3,30 @@
 import React,{ useState,useEffect,useCallback } from 'react'
 import { updateLeadCompleteAction } from '@/app/actions/lead'
 import { actionErrorMessage } from '@/lib/action-error'
-import { MessageSquare,Send,Check,Lock,AlertCircle } from 'lucide-react'
+import { MessageSquare,Send,Check,Lock,AlertCircle,Plus,Trash2 } from 'lucide-react'
 import { getWhatsAppTemplatesAction,updateLeadWhatsAppTemplateAction } from '@/app/actions/whatsappTemplate'
 import toast from 'react-hot-toast'
+
+type UpsellFormItem = {
+  id?: string
+  paymentFor: 'COURSE' | 'CONSULTANCY' | 'MALYAM_PRODUCT' | 'VASTU_REPORT'
+  courseType: 'ASTRO' | 'VASTU' | ''
+  amount: string
+  amount1: string
+  amount2: string
+  amount3: string
+  discount: string
+  savedAmount1?: number | null
+  savedAmount2?: number | null
+  savedAmount3?: number | null
+  amount1Date?: Date | string | null
+  amount2Date?: Date | string | null
+  amount3Date?: Date | string | null
+  amount1ByName?: string | null
+  amount2ByName?: string | null
+  amount3ByName?: string | null
+  note: string
+}
 
 export default function EditLeadModal({ 
   lead, 
@@ -16,7 +37,7 @@ export default function EditLeadModal({
   dropdowns = {},
   onSaveSuccess
 }: { 
-  lead: Pick<import('@prisma/client').Lead,'id'|'name'|'uniqueId'|'mobileNumber'> & Partial<{[K in keyof import('@prisma/client').Lead]: import('@prisma/client').Lead[K] extends Date|null ? import('@prisma/client').Lead[K]|string : import('@prisma/client').Lead[K]|null} >, 
+  lead: Pick<import('@prisma/client').Lead,'id'|'name'|'uniqueId'|'mobileNumber'> & Partial<{[K in keyof import('@prisma/client').Lead]: import('@prisma/client').Lead[K] extends Date|null ? import('@prisma/client').Lead[K]|string : import('@prisma/client').Lead[K]|null} > & { upsells?: { id?: string; paymentFor: string; courseType?: string | null; amount: number; amount1?: number | null; amount2?: number | null; amount3?: number | null; amount1Date?: Date | string | null; amount2Date?: Date | string | null; amount3Date?: Date | string | null; amount1ByName?: string | null; amount2ByName?: string | null; amount3ByName?: string | null; discount?: number | null; note?: string | null }[] }, 
   onClose: () => void, 
   webinars?: (string|import('@prisma/client').WebinarMaster)[],
   executives?: import('@/lib/view-types').Person[],
@@ -27,6 +48,12 @@ export default function EditLeadModal({
   dropdowns?: Record<string, string[]>,
   onSaveSuccess: (updatedLead: Partial<import('@prisma/client').Lead>&{id:string}) => void
 }) {
+  const webinarHint = `${lead.webinarId || ''} ${lead.webinarName || ''}`.toLowerCase()
+  const inferredCourseType: 'ASTRO' | 'VASTU' =
+    lead.courseType === 'VASTU' || lead.courseType === 'ASTRO'
+      ? lead.courseType
+      : (webinarHint.includes('vastu') || (lead.webinarId || '').toUpperCase().startsWith('VST') ? 'VASTU' : 'ASTRO')
+
   const defaultFormData = {
     name: lead.name || '',
     mobileNumber: lead.mobileNumber || '',
@@ -44,17 +71,41 @@ export default function EditLeadModal({
     amount2: lead.amount2 || '',
     amount3: lead.amount3 || '',
     discount: lead.discount || '',
+    courseType: inferredCourseType,
     leadStatus: lead.leadStatus || 'IN_PROGRESS'
   }
   
   const [formData, setFormData] = useState(defaultFormData)
   const [initialFormData, ] = useState(defaultFormData)
+  const [upsells, setUpsells] = useState<UpsellFormItem[]>(() =>
+    (lead.upsells || []).map(u => ({
+      id: u.id,
+      paymentFor: (['COURSE', 'CONSULTANCY', 'MALYAM_PRODUCT', 'VASTU_REPORT'].includes(u.paymentFor) ? u.paymentFor : 'CONSULTANCY') as UpsellFormItem['paymentFor'],
+      courseType: (u.courseType === 'ASTRO' || u.courseType === 'VASTU' ? u.courseType : 'ASTRO'),
+      amount: u.amount ? String(u.amount) : '',
+      amount1: u.amount1 ? String(u.amount1) : '',
+      amount2: u.amount2 ? String(u.amount2) : '',
+      amount3: u.amount3 ? String(u.amount3) : '',
+      discount: u.discount ? String(u.discount) : '',
+      savedAmount1: u.amount1,
+      savedAmount2: u.amount2,
+      savedAmount3: u.amount3,
+      amount1Date: u.amount1Date,
+      amount2Date: u.amount2Date,
+      amount3Date: u.amount3Date,
+      amount1ByName: u.amount1ByName,
+      amount2ByName: u.amount2ByName,
+      amount3ByName: u.amount3ByName,
+      note: u.note || ''
+    }))
+  )
 
   const isLeadClosed = Boolean(
     lead.leadStatus?.startsWith('CLOSED') ||
     (lead.paymentStatus === 'FULL_PAYMENT' && lead.leadStatus !== 'IN_PROGRESS')
   )
   const isExecutive = !isAdmin && userRole !== 'TL' && userRole !== 'ADMIN'
+  const isSuperAdmin = isAdmin || userRole === 'ADMIN'
   const isReadOnly = isExecutive && isLeadClosed
 
   const isSalesTL = userRole === 'TL' && (
@@ -145,7 +196,13 @@ export default function EditLeadModal({
     return () => window.removeEventListener('keydown', handleEsc)
   }, [handleCloseRequest])
 
-  const totalAmount = (Number(formData.amount1) || 0) + (Number(formData.amount2) || 0) + (Number(formData.amount3) || 0) 
+  const getUpsellAmount = (u: UpsellFormItem) =>
+    u.paymentFor === 'COURSE'
+      ? (Number(u.amount1) || 0) + (Number(u.amount2) || 0) + (Number(u.amount3) || 0)
+      : (Number(u.amount) || 0)
+  const courseSubtotal = (Number(formData.amount1) || 0) + (Number(formData.amount2) || 0) + (Number(formData.amount3) || 0)
+  const upsellSubtotal = upsells.reduce((sum, u) => sum + getUpsellAmount(u), 0)
+  const totalAmount = courseSubtotal + upsellSubtotal
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) => {
     const { name, value } = e.target
@@ -175,8 +232,9 @@ export default function EditLeadModal({
     
     try {
       const enteredAmounts = (Number(formData.amount1) || 0) + (Number(formData.amount2) || 0) + (Number(formData.amount3) || 0);
+      const upsellAmounts = upsells.reduce((sum, u) => sum + getUpsellAmount(u), 0);
       const prevOtherDeptAmount = updaterDepartment === 'RECOVERY' ? (lead.salesAmount || 0) : (updaterDepartment === 'SALES' ? (lead.recoveryAmount || 0) : 0);
-      const calculatedTotal = (lead.partPaymentAmount || 0) + (lead.fullPaymentAmount || 0) + prevOtherDeptAmount + enteredAmounts;
+      const calculatedTotal = (lead.partPaymentAmount || 0) + (lead.fullPaymentAmount || 0) + prevOtherDeptAmount + enteredAmounts + upsellAmounts;
 
       const payload: Parameters<typeof updateLeadCompleteAction>[1] = {
         callStatus: formData.callStatus,
@@ -187,6 +245,22 @@ export default function EditLeadModal({
         amount2: formData.amount2 ? Number(formData.amount2) : null,
         amount3: formData.amount3 ? Number(formData.amount3) : null,
         discount: formData.discount ? Number(formData.discount) : null,
+        courseType: formData.courseType,
+        upsells: upsells
+          .filter(u => getUpsellAmount(u) > 0 || u.note.trim() !== '')
+          .map(u => ({
+            ...(u.id ? { id: u.id } : {}),
+            paymentFor: u.paymentFor,
+            courseType: u.paymentFor === 'COURSE' ? (u.courseType || 'ASTRO') : null,
+            amount: getUpsellAmount(u),
+            ...(u.paymentFor === 'COURSE' ? {
+              amount1: u.amount1 ? Number(u.amount1) : null,
+              amount2: u.amount2 ? Number(u.amount2) : null,
+              amount3: u.amount3 ? Number(u.amount3) : null,
+              discount: u.discount ? Number(u.discount) : null,
+            } : {}),
+            note: u.note.trim() || null
+          })),
         totalPayment: calculatedTotal,
         updaterDepartment,
         leadStatus: formData.leadStatus,
@@ -579,27 +653,351 @@ export default function EditLeadModal({
             {/* 3. PAYMENT & ASSIGNMENT */}
             <div style={sectionStyle}>
               <div style={sectionTitleStyle}>3. PAYMENT & ASSIGNMENT</div>
+
+              {/* 1st Priority: Course */}
+              <div style={{
+                padding: '12px',
+                borderRadius: '8px',
+                border: '1px solid rgba(59, 130, 246, 0.25)',
+                background: 'rgba(59, 130, 246, 0.04)',
+                marginBottom: '12px'
+              }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px', flexWrap: 'wrap', gap: '8px' }}>
+                  <span style={{ fontSize: '0.75rem', fontWeight: 700, color: '#60a5fa', letterSpacing: '0.04em', textTransform: 'uppercase' }}>
+                    1st Priority: Course
+                  </span>
+                  <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+                    <label style={{ ...labelStyle, marginBottom: 0 }}>Course Type</label>
+                    <select
+                      name="courseType"
+                      value={formData.courseType}
+                      onChange={handleChange}
+                      disabled={isReadOnly}
+                      style={{ ...effectiveInputStyle, width: 'auto', minWidth: '120px' }}
+                    >
+                      <option value="ASTRO">Astro</option>
+                      <option value="VASTU">Vastu</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div style={grid3Col}>
+                  {([
+                    { name: 'amount1', label: 'Amount 1 (₹)', savedVal: lead.amount1, savedDate: lead.amount1Date, savedByName: lead.amount1ByName },
+                    { name: 'amount2', label: 'Amount 2 (₹)', savedVal: lead.amount2, savedDate: lead.amount2Date, savedByName: lead.amount2ByName },
+                    { name: 'amount3', label: 'Amount 3 (₹)', savedVal: lead.amount3, savedDate: lead.amount3Date, savedByName: lead.amount3ByName },
+                  ] as const).map(slot => {
+                    const hasSaved = (Number(slot.savedVal) || 0) > 0
+                    const isSlotLocked = isReadOnly || (hasSaved && !isSuperAdmin)
+                    const dateLabel = slot.savedDate
+                      ? new Date(slot.savedDate).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })
+                      : null
+                    return (
+                      <div key={slot.name}>
+                        <div style={{ marginBottom: '4px' }}>
+                          <label style={{ ...labelStyle, marginBottom: 0, display: 'flex', alignItems: 'center', gap: '4px' }}>
+                            {slot.label}
+                            {hasSaved && <Lock size={11} color="#f59e0b" />}
+                          </label>
+                          {(dateLabel || slot.savedByName) && (
+                            <div style={{ fontSize: '0.68rem', color: '#94a3b8', fontWeight: 500, marginTop: '2px' }}>
+                              {dateLabel}{slot.savedByName ? ` (${slot.savedByName})` : ''}
+                            </div>
+                          )}
+                        </div>
+                        <div style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
+                          <input
+                            type="number"
+                            name={slot.name}
+                            value={formData[slot.name]}
+                            onChange={handleChange}
+                            disabled={isSlotLocked}
+                            title={hasSaved && !isSuperAdmin ? 'Locked — only Admin can edit or delete' : undefined}
+                            style={isSlotLocked ? {
+                              ...inputStyle,
+                              opacity: 0.65,
+                              cursor: 'not-allowed',
+                              background: 'rgba(255, 255, 255, 0.03)'
+                            } : inputStyle}
+                            placeholder="0"
+                          />
+                          {hasSaved && isSuperAdmin && !isReadOnly && (
+                            <button
+                              type="button"
+                              onClick={() => setFormData(prev => ({ ...prev, [slot.name]: '' }))}
+                              title={`Delete ${slot.label}`}
+                              style={{
+                                padding: '6px',
+                                borderRadius: '4px',
+                                border: '1px solid rgba(239, 68, 68, 0.3)',
+                                background: 'rgba(239, 68, 68, 0.1)',
+                                color: '#f87171',
+                                cursor: 'pointer',
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                flexShrink: 0
+                              }}
+                            >
+                              <Trash2 size={13} />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    )
+                  })}
+                  <div>
+                    <label style={labelStyle}>Discount (₹)</label>
+                    <input type="number" name="discount" value={formData.discount} onChange={handleChange} disabled={isReadOnly} style={effectiveInputStyle} placeholder="0" />
+                  </div>
+                  <div>
+                    <label style={labelStyle}>Course Subtotal</label>
+                    <div style={{ ...readOnlyTextStyle, fontSize: '0.95rem', fontWeight: 600, color: '#60a5fa', paddingTop: '6px' }}>₹{courseSubtotal}</div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Upsell Payments */}
+              <div style={{
+                padding: '12px',
+                borderRadius: '8px',
+                border: '1px solid var(--card-border)',
+                background: 'rgba(255, 255, 255, 0.02)',
+                marginBottom: '12px'
+              }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: upsells.length > 0 ? '10px' : '0' }}>
+                  <span style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--text-secondary)', letterSpacing: '0.04em', textTransform: 'uppercase' }}>
+                    Upsell Payments {upsells.length > 0 ? `(${upsells.length})` : ''}
+                  </span>
+                  {!isReadOnly && (
+                    <button
+                      type="button"
+                      onClick={() => setUpsells(prev => [...prev, { paymentFor: 'CONSULTANCY', courseType: 'ASTRO', amount: '', amount1: '', amount2: '', amount3: '', discount: '', note: '' }])}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '4px',
+                        padding: '5px 12px',
+                        borderRadius: '6px',
+                        fontSize: '0.78rem',
+                        fontWeight: 600,
+                        background: 'rgba(16, 185, 129, 0.15)',
+                        border: '1px solid rgba(16, 185, 129, 0.35)',
+                        color: '#34d399',
+                        cursor: 'pointer'
+                      }}
+                    >
+                      <Plus size={14} /> Upsell
+                    </button>
+                  )}
+                </div>
+
+                {upsells.length > 0 && (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                    {upsells.map((u, idx) => {
+                      const hasSavedUpsellInstallment = (Number(u.savedAmount1) || 0) > 0 || (Number(u.savedAmount2) || 0) > 0 || (Number(u.savedAmount3) || 0) > 0
+                      const canRemoveUpsell = !isReadOnly && (!hasSavedUpsellInstallment || isSuperAdmin)
+                      return (
+                        <div key={idx} style={{
+                          padding: '10px',
+                          borderRadius: '8px',
+                          background: 'var(--card-bg)',
+                          border: '1px solid var(--card-border)',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: '10px'
+                        }}>
+                          <div style={{
+                            display: 'grid',
+                            gridTemplateColumns: u.paymentFor === 'COURSE' ? '1.2fr 1fr 1.6fr auto' : '1.4fr 1fr 1.8fr auto',
+                            gap: '8px',
+                            alignItems: 'end'
+                          }}>
+                            <div>
+                              <label style={labelStyle}>Payment For</label>
+                              <select
+                                value={u.paymentFor}
+                                disabled={isReadOnly || (hasSavedUpsellInstallment && !isSuperAdmin)}
+                                onChange={(e) => {
+                                  const val = e.target.value as UpsellFormItem['paymentFor']
+                                  setUpsells(prev => prev.map((item, i) => i === idx ? { ...item, paymentFor: val, courseType: val === 'COURSE' ? (item.courseType || 'ASTRO') : '' } : item))
+                                }}
+                                style={effectiveInputStyle}
+                              >
+                                <option value="COURSE">Course</option>
+                                <option value="CONSULTANCY">Consultancy</option>
+                                <option value="MALYAM_PRODUCT">Malyam Product</option>
+                                <option value="VASTU_REPORT">Vastu Report</option>
+                              </select>
+                            </div>
+
+                            {u.paymentFor === 'COURSE' ? (
+                              <div>
+                                <label style={labelStyle}>Course Type</label>
+                                <select
+                                  value={u.courseType || 'ASTRO'}
+                                  disabled={isReadOnly}
+                                  onChange={(e) => {
+                                    const val = e.target.value as 'ASTRO' | 'VASTU'
+                                    setUpsells(prev => prev.map((item, i) => i === idx ? { ...item, courseType: val } : item))
+                                  }}
+                                  style={effectiveInputStyle}
+                                >
+                                  <option value="ASTRO">Astro</option>
+                                  <option value="VASTU">Vastu</option>
+                                </select>
+                              </div>
+                            ) : (
+                              <div>
+                                <label style={labelStyle}>Amount (₹)</label>
+                                <input
+                                  type="number"
+                                  min="0"
+                                  value={u.amount}
+                                  disabled={isReadOnly}
+                                  onChange={(e) => setUpsells(prev => prev.map((item, i) => i === idx ? { ...item, amount: e.target.value } : item))}
+                                  style={effectiveInputStyle}
+                                  placeholder="0"
+                                />
+                              </div>
+                            )}
+
+                            <div>
+                              <label style={labelStyle}>Note</label>
+                              <input
+                                type="text"
+                                value={u.note}
+                                disabled={isReadOnly}
+                                onChange={(e) => setUpsells(prev => prev.map((item, i) => i === idx ? { ...item, note: e.target.value } : item))}
+                                style={effectiveInputStyle}
+                                placeholder="Optional note..."
+                              />
+                            </div>
+
+                            {canRemoveUpsell && (
+                              <button
+                                type="button"
+                                onClick={() => setUpsells(prev => prev.filter((_, i) => i !== idx))}
+                                title="Remove Upsell"
+                                style={{
+                                  padding: '7px',
+                                  borderRadius: '6px',
+                                  border: '1px solid rgba(239, 68, 68, 0.3)',
+                                  background: 'rgba(239, 68, 68, 0.1)',
+                                  color: '#f87171',
+                                  cursor: 'pointer',
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  justifyContent: 'center'
+                                }}
+                              >
+                                <Trash2 size={14} />
+                              </button>
+                            )}
+                          </div>
+
+                          {u.paymentFor === 'COURSE' && (
+                            <div style={grid3Col}>
+                              {([
+                                { key: 'amount1', label: 'Amount 1 (₹)', savedVal: u.savedAmount1, savedDate: u.amount1Date, savedByName: u.amount1ByName },
+                                { key: 'amount2', label: 'Amount 2 (₹)', savedVal: u.savedAmount2, savedDate: u.amount2Date, savedByName: u.amount2ByName },
+                                { key: 'amount3', label: 'Amount 3 (₹)', savedVal: u.savedAmount3, savedDate: u.amount3Date, savedByName: u.amount3ByName },
+                              ] as const).map(slot => {
+                                const hasSaved = (Number(slot.savedVal) || 0) > 0
+                                const isSlotLocked = isReadOnly || (hasSaved && !isSuperAdmin)
+                                const dateLabel = slot.savedDate
+                                  ? new Date(slot.savedDate).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })
+                                  : null
+                                return (
+                                  <div key={slot.key}>
+                                    <div style={{ marginBottom: '4px' }}>
+                                      <label style={{ ...labelStyle, marginBottom: 0, display: 'flex', alignItems: 'center', gap: '4px' }}>
+                                        {slot.label}
+                                        {hasSaved && <Lock size={11} color="#f59e0b" />}
+                                      </label>
+                                      {(dateLabel || slot.savedByName) && (
+                                        <div style={{ fontSize: '0.68rem', color: '#94a3b8', fontWeight: 500, marginTop: '2px' }}>
+                                          {dateLabel}{slot.savedByName ? ` (${slot.savedByName})` : ''}
+                                        </div>
+                                      )}
+                                    </div>
+                                    <div style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
+                                      <input
+                                        type="number"
+                                        min="0"
+                                        value={u[slot.key]}
+                                        disabled={isSlotLocked}
+                                        onChange={(e) => setUpsells(prev => prev.map((item, i) => i === idx ? { ...item, [slot.key]: e.target.value } : item))}
+                                        title={hasSaved && !isSuperAdmin ? 'Locked — only Admin can edit or delete' : undefined}
+                                        style={isSlotLocked ? {
+                                          ...inputStyle,
+                                          opacity: 0.65,
+                                          cursor: 'not-allowed',
+                                          background: 'rgba(255, 255, 255, 0.03)'
+                                        } : inputStyle}
+                                        placeholder="0"
+                                      />
+                                      {hasSaved && isSuperAdmin && !isReadOnly && (
+                                        <button
+                                          type="button"
+                                          onClick={() => setUpsells(prev => prev.map((item, i) => i === idx ? { ...item, [slot.key]: '' } : item))}
+                                          title={`Delete ${slot.label}`}
+                                          style={{
+                                            padding: '6px',
+                                            borderRadius: '4px',
+                                            border: '1px solid rgba(239, 68, 68, 0.3)',
+                                            background: 'rgba(239, 68, 68, 0.1)',
+                                            color: '#f87171',
+                                            cursor: 'pointer',
+                                            display: 'flex',
+                                            alignItems: 'center',
+                                            justifyContent: 'center',
+                                            flexShrink: 0
+                                          }}
+                                        >
+                                          <Trash2 size={13} />
+                                        </button>
+                                      )}
+                                    </div>
+                                  </div>
+                                )
+                              })}
+                              <div>
+                                <label style={labelStyle}>Discount (₹)</label>
+                                <input
+                                  type="number"
+                                  min="0"
+                                  value={u.discount}
+                                  disabled={isReadOnly}
+                                  onChange={(e) => setUpsells(prev => prev.map((item, i) => i === idx ? { ...item, discount: e.target.value } : item))}
+                                  style={effectiveInputStyle}
+                                  placeholder="0"
+                                />
+                              </div>
+                              <div>
+                                <label style={labelStyle}>Course Subtotal</label>
+                                <div style={{ ...readOnlyTextStyle, fontSize: '0.95rem', fontWeight: 600, color: '#60a5fa', paddingTop: '6px' }}>
+                                  ₹{getUpsellAmount(u)}
+                                </div>
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      )
+                    })}
+                  </div>
+                )}
+              </div>
+
+              {/* Summary & Lead Status */}
               <div style={grid3Col}>
                 <div>
-                  <label style={labelStyle}>Amount 1 (₹)</label>
-                  <input type="number" name="amount1" value={formData.amount1} onChange={handleChange} disabled={isReadOnly} style={effectiveInputStyle} placeholder="0" />
-                </div>
-                <div>
-                  <label style={labelStyle}>Amount 2 (₹)</label>
-                  <input type="number" name="amount2" value={formData.amount2} onChange={handleChange} disabled={isReadOnly} style={effectiveInputStyle} placeholder="0" />
-                </div>
-                <div>
-                  <label style={labelStyle}>Amount 3 (₹)</label>
-                  <input type="number" name="amount3" value={formData.amount3} onChange={handleChange} disabled={isReadOnly} style={effectiveInputStyle} placeholder="0" />
-                </div>
-                
-                <div>
-                  <label style={labelStyle}>Discount (₹)</label>
-                  <input type="number" name="discount" value={formData.discount} onChange={handleChange} disabled={isReadOnly} style={effectiveInputStyle} placeholder="0" />
+                  <label style={labelStyle}>Upsell Subtotal</label>
+                  <div style={{ ...readOnlyTextStyle, fontSize: '0.95rem', fontWeight: 600, color: '#34d399', paddingTop: '6px' }}>₹{upsellSubtotal}</div>
                 </div>
                 <div>
                   <label style={labelStyle}>Total Amount</label>
-                  <div style={{ ...readOnlyTextStyle, fontSize: '1.05rem', fontWeight: 600, color: 'var(--text-primary)' }}>₹{totalAmount}</div>
+                  <div style={{ ...readOnlyTextStyle, fontSize: '1.05rem', fontWeight: 700, color: 'var(--text-primary)', paddingTop: '4px' }}>₹{totalAmount}</div>
                 </div>
                 <div>
                   <label style={labelStyle}>Lead Status</label>

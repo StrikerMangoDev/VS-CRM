@@ -43,7 +43,7 @@ export function dateBounds(range: string, start: Date|null, end: Date|null, now=
 export function followBounds(range: string, start: Date|null, end: Date|null, now: Date) {
   const today=new Date(now.getFullYear(),now.getMonth(),now.getDate()), endOf=(d:Date)=>{d.setHours(23,59,59,999);return d}
   let from:Date|undefined,to:Date|undefined
-  if(range==='custom'){from=start||undefined;to=end||undefined}
+  if(range==='custom'){from=start?new Date(start):undefined;from?.setHours(0,0,0,0);to=end?endOf(new Date(end)):undefined}
   if(range==='due')to=endOf(new Date(today))
   if(range==='today'||range==='tomorrow'||range==='yesterday'){from=new Date(today);from.setDate(from.getDate()+(range==='tomorrow'?1:range==='yesterday'?-1:0));to=endOf(new Date(from))}
   if(range==='next7'){from=new Date(today);from.setDate(from.getDate()+1);to=new Date(today);to.setDate(to.getDate()+7);endOf(to)}
