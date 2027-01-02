@@ -28,7 +28,7 @@ async function main() {
 
   for (const deptName of validMainDepartments) {
     console.log(`Processing Department: ${deptName}`);
-    
+
     const adminUser = await prisma.user.findFirst({
       where: { mainDepartment: deptName, role: 'ADMIN' }
     });
@@ -54,7 +54,7 @@ async function main() {
 
     for (const team of distinctTeams) {
       if (!team.department) continue;
-      
+
       const tl = await prisma.user.findFirst({
         where: { mainDepartment: deptName, department: team.department, role: 'TL' }
       });
@@ -75,19 +75,19 @@ async function main() {
         { name: 'Meta Ads', type: 'DATA_INPUT', urlPath: null, internalId: 'm_meta' },
         { name: 'Google Ads', type: 'DATA_INPUT', urlPath: null, internalId: 'm_google' },
         { name: 'Website', type: 'DATA_INPUT', urlPath: null, internalId: 'm_website' },
-        
+
         { name: 'Lead Collection', type: 'DATA_PROCESSING', urlPath: null, internalId: 'm_collection' },
         { name: 'Lead Master Sheet', type: 'SHEET', urlPath: '/', internalId: 'm_master' },
         { name: 'NeoDove / Calling', type: 'EXTERNAL_SYSTEM', urlPath: null, internalId: 'm_neodove' },
         { name: 'WhatsApp Engagement', type: 'COMMUNICATION', urlPath: null, internalId: 'm_whatsapp' },
         { name: 'Webinar System', type: 'WEBINAR', urlPath: '/webinars', internalId: 'm_webinar' },
-        
+
         { name: 'Pre-Webinar Queue', type: 'QUEUE', urlPath: null, internalId: 'm_pre_webinar' },
         { name: 'Sales Follow-up', type: 'SHEET', urlPath: '/part-payment', internalId: 'm_sales' },
         { name: 'Remaining Payment (Recovery)', type: 'SHEET', urlPath: '/recovery', internalId: 'm_recovery' },
-        
+
         { name: 'Payment Log', type: 'TRANSACTION', urlPath: '/full-payment', internalId: 'm_payment' },
-        
+
         { name: 'Customer Journey', type: 'DATA_PROCESSING', urlPath: null, internalId: 'm_customer' },
         { name: 'Course / Consultancy', type: 'OUTPUT', urlPath: null, internalId: 'm_course' },
       ];
@@ -110,21 +110,21 @@ async function main() {
         { source: 'm_meta', dest: 'm_collection' },
         { source: 'm_google', dest: 'm_collection' },
         { source: 'm_website', dest: 'm_collection' },
-        
+
         { source: 'm_collection', dest: 'm_master' },
         { source: 'm_master', dest: 'm_neodove' },
         { source: 'm_neodove', dest: 'm_whatsapp' },
         { source: 'm_whatsapp', dest: 'm_webinar' },
-        
+
         { source: 'm_webinar', dest: 'm_pre_webinar' },
         { source: 'm_webinar', dest: 'm_sales' },
         { source: 'm_webinar', dest: 'm_recovery' },
-        
+
         { source: 'm_pre_webinar', dest: 'm_sales' },
-        
+
         { source: 'm_sales', dest: 'm_payment' },
         { source: 'm_recovery', dest: 'm_payment' },
-        
+
         { source: 'm_payment', dest: 'm_customer' },
         { source: 'm_customer', dest: 'm_course' },
       ];
@@ -139,7 +139,7 @@ async function main() {
           }
         });
       }
-      
+
       console.log('Created comprehensive operational flow for Sales Department.');
     }
   }
