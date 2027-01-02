@@ -205,6 +205,7 @@ export default function LeadHistoryModal({
                   <tr>
                     <th style={thStyle}>Date & Time</th>
                     <th style={thStyle}>Agent</th>
+                    <th style={thStyle}>Call Type</th>
                     <th style={thStyle}>Duration</th>
                     <th style={thStyle}>Recording</th>
                   </tr>
@@ -218,6 +219,26 @@ export default function LeadHistoryModal({
                         <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)', marginTop: '2px' }}>{log.user?.role || ''}</div>
                       </td>
                       <td style={tdStyle}>
+                        {(() => {
+                          const type = log.callType || 'SMARTFLO'
+                          const label = type === 'WHATSAPP' ? 'WhatsApp Call' : type === 'NORMAL' ? 'Normal Call' : 'Smartflo'
+                          const color = type === 'WHATSAPP' ? '#22c55e' : type === 'NORMAL' ? '#60a5fa' : '#a855f7'
+                          return (
+                            <span style={{
+                              color,
+                              background: `${color}20`,
+                              padding: '2px 8px',
+                              borderRadius: '4px',
+                              fontSize: '0.75rem',
+                              fontWeight: 600,
+                              whiteSpace: 'nowrap'
+                            }}>
+                              {label}
+                            </span>
+                          )
+                        })()}
+                      </td>
+                      <td style={tdStyle}>
                         <span style={{ fontWeight: 500, color: 'var(--text-primary)', background: 'var(--table-hover)', padding: '2px 6px', borderRadius: '4px', fontFamily: 'monospace' }}>
                           {Math.floor(log.duration / 60)}:{log.duration % 60 < 10 ? '0' : ''}{log.duration % 60}
                         </span>
@@ -225,6 +246,8 @@ export default function LeadHistoryModal({
                       <td style={tdStyle}>
                         {log.recordingUrl ? (
                           <audio controls src={log.recordingUrl} style={{ height: '32px' }} />
+                        ) : (log.callType === 'WHATSAPP' || log.callType === 'NORMAL' || /^(manual_|local_)/.test(log.smartfloRefId)) ? (
+                          <span style={{ color: 'var(--text-muted)', fontSize: '0.75rem' }}>-</span>
                         ) : (
                           <button 
                             onClick={() => handleFetchRecording(log.smartfloRefId)}

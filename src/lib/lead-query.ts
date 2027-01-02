@@ -19,7 +19,7 @@ export type LeadPage = { rows: LeadRow[]; total: number; page: number; size: num
 export type LeadBulkOption = Pick<LeadRow,'id'|'uniqueId'|'webinarId'|'webinarName'|'paymentStatus'> & {assignments:{user:{id:string;name:string;department:string}}[]}
 export const dashboardLeadSelect = {
   id:true,webinarId:true,webinarName:true,state:true,callStatus:true,paymentStatus:true,totalPayment:true,partPaymentAmount:true,fullPaymentAmount:true,salesAmount:true,recoveryAmount:true,amount1:true,amount2:true,amount3:true,amount1Date:true,amount2Date:true,amount3Date:true,amount1ById:true,amount1ByName:true,amount2ById:true,amount2ByName:true,amount3ById:true,amount3ByName:true,courseType:true,
-  createdAt:true,updatedAt:true,updateStatusDate:true,paymentDate:true,nextFollowUpDate:true,leadStatus:true,currentModuleId:true,whatsappJoined:true,enrollmentCompleted:true,lmsAccessGranted:true,accessStatus:true,recoveryAssignedAt:true,
+  createdAt:true,updatedAt:true,updateStatusDate:true,paymentDate:true,nextFollowUpDate:true,leadStatus:true,currentModuleId:true,whatsappJoined:true,enrollmentCompleted:true,lmsAccessGranted:true,accessStatus:true,manualAccessType:true,manualAccessSentAt:true,manualAccessByName:true,recoveryAssignedAt:true,
   assignments:leadInclude.assignments,callRecords:{orderBy:{createdAt:'desc' as const},take:1,select:{createdAt:true,duration:true,userId:true}},upsells:leadInclude.upsells,
 } satisfies Prisma.LeadSelect
 export type DashboardLead = Prisma.LeadGetPayload<{select:typeof dashboardLeadSelect}>
@@ -40,7 +40,7 @@ export function leadScope(q: LeadQuery, user: SessionUser) {
   if (q.sheet === 'EXTRA_DIALER') conditions.push(Prisma.sql`l."currentModuleId"='EXTRA_DIALER'`)
   if (['MASTER','SALES','RECOVERY'].includes(q.sheet) && !(q.analytics&&q.sheet==='RECOVERY')) conditions.push(Prisma.sql`l."currentModuleId" IS DISTINCT FROM 'EXTRA_DIALER'`)
   if (['SALES','RECOVERY'].includes(q.sheet)) {
-    if(!q.analytics) {
+    if(!q.analytics && q.tab !== 'access') {
       conditions.push(q.closed 
         ? Prisma.sql`(l."leadStatus" LIKE 'CLOSED%' OR (l."paymentStatus"='FULL_PAYMENT' AND coalesce(l."leadStatus",'')<>'IN_PROGRESS'))` 
         : Prisma.sql`(coalesce(l."leadStatus",'') NOT LIKE 'CLOSED%' AND (l."paymentStatus" IS DISTINCT FROM 'FULL_PAYMENT' OR l."leadStatus"='IN_PROGRESS'))`
@@ -111,7 +111,12 @@ export function leadFilters(q: LeadQuery) {
       if(q.max && Number.isFinite(Number(q.max)))conditions.push(Prisma.sql`l."totalPayment"<=${Number(q.max)}`)
     }else if(['4000','8000','15999'].includes(q.amount))conditions.push(Prisma.sql`l."totalPayment"=${Number(q.amount)}`)
   }
-  if(q.tab==='access')conditions.push(Prisma.sql`l."totalPayment">=8000`)
+  if(q.tab==='access'){
+    conditions.push(Prisma.sql`(
+      l."manualAccessType" IS NOT NULL
+      OR EXISTS (SELECT 1 FROM "LeadUpsell" u WHERE u."leadId"=l.id AND u."paymentFor"='COURSE' AND u."manualAccessType" IS NOT NULL)
+    )`)
+  }
   if(q.tab==='welcome_call')conditions.push(Prisma.sql`l."paymentStatus"='FULL_PAYMENT' AND NOT l."enrollmentCompleted"`)
   if(q.idFrom)conditions.push(Prisma.sql`upper(l."uniqueId")>=upper(${q.idFrom})`)
   if(q.idTo)conditions.push(Prisma.sql`upper(l."uniqueId")<=upper(${q.idTo})`)

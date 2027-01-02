@@ -25,6 +25,7 @@ export default function Sidebar({ user, isAdmin }: { user: DashboardUser, isAdmi
   const isCollapsed=collapse.pathname===pathname?collapse.value:pathname.includes('/settings')
   const setIsCollapsed=(value:boolean)=>setCollapse({pathname,value})
   const [unassignedCount, setUnassignedCount] = useState(0);
+  const [pendingAccessCount, setPendingAccessCount] = useState(0);
   const [tooltip, setTooltip] = useState<{ text: string, top: number, visible: boolean }>({ text: '', top: 0, visible: false });
   const [showLogoutModal, setShowLogoutModal] = useState(false);
   const [isLoggingOut, setIsLoggingOut] = useState(false);
@@ -49,12 +50,38 @@ export default function Sidebar({ user, isAdmin }: { user: DashboardUser, isAdmi
 
   useEffect(() => {
     if (isAdmin || user?.department === 'TECHNICAL' || user?.department === 'Technical Team') {
+      const accessSeenKey = `access_sheet_last_seen_${user?.id || 'anon'}`;
       const fetchCount = async () => {
         try {
-          const res = await fetch('/api/issues/unassigned-count');
-          if (res.ok) {
-            const data = await res.json();
+          let accessUrl = '/api/technical/access-pending-count';
+          if (pathname === '/technical/access') {
+            try {
+              localStorage.setItem(accessSeenKey, new Date().toISOString());
+            } catch {
+              // ignore
+            }
+            setPendingAccessCount(0);
+            accessUrl = '';
+          } else {
+            try {
+              const since = localStorage.getItem(accessSeenKey);
+              if (since) accessUrl += `?since=${encodeURIComponent(since)}`;
+            } catch {
+              // ignore
+            }
+          }
+
+          const [issueRes, accessRes] = await Promise.all([
+            fetch('/api/issues/unassigned-count'),
+            accessUrl ? fetch(accessUrl) : Promise.resolve(null)
+          ]);
+          if (issueRes.ok) {
+            const data = await issueRes.json();
             setUnassignedCount(data.count || 0);
+          }
+          if (accessRes && accessRes.ok) {
+            const data = await accessRes.json();
+            setPendingAccessCount(data.count || 0);
           }
         } catch {
           // ignore
@@ -65,7 +92,7 @@ export default function Sidebar({ user, isAdmin }: { user: DashboardUser, isAdmi
       const interval = setInterval(fetchCount, 5000);
       return () => clearInterval(interval);
     }
-  }, [isAdmin, user?.department]);
+  }, [isAdmin, user?.department, user?.id, pathname]);
 
 
 
@@ -239,6 +266,10 @@ export default function Sidebar({ user, isAdmin }: { user: DashboardUser, isAdmi
                   <div className="nav-icon shining glow-purple"><AlertCircle size={18} /></div>
                   {!isCollapsed && <span className="nav-text">Issue Table</span>}
                 </Link>
+                <Link href="/sales/access" className={`nav-item ${pathname === '/sales/access' ? 'active' : ''}`} title={isCollapsed ? "Access Sheet" : ""}>
+                  <div className="nav-icon shining glow-green"><Database size={18} /></div>
+                  {!isCollapsed && <span className="nav-text">Access Sheet</span>}
+                </Link>
                 <Link href="/extra-dialer" className={`nav-item ${pathname === '/extra-dialer' ? 'active' : ''}`} title={isCollapsed ? "Extra Dialer" : ""}>
                   <div className="nav-icon shining glow-blue"><PhoneCall size={18} /></div>
                   {!isCollapsed && <span className="nav-text">Extra Dialer</span>}
@@ -266,6 +297,10 @@ export default function Sidebar({ user, isAdmin }: { user: DashboardUser, isAdmi
                 <Link href="/recovery/issues" className={`nav-item ${pathname === '/recovery/issues' ? 'active' : ''}`} title={isCollapsed ? "Issue Table" : ""}>
                   <div className="nav-icon shining glow-purple"><AlertCircle size={18} /></div>
                   {!isCollapsed && <span className="nav-text">Issue Table</span>}
+                </Link>
+                <Link href="/recovery/access" className={`nav-item ${pathname === '/recovery/access' ? 'active' : ''}`} title={isCollapsed ? "Access Sheet" : ""}>
+                  <div className="nav-icon shining glow-green"><Database size={18} /></div>
+                  {!isCollapsed && <span className="nav-text">Access Sheet</span>}
                 </Link>
                 <Link href="/extra-dialer" className={`nav-item ${pathname === '/extra-dialer' ? 'active' : ''}`} title={isCollapsed ? "Extra Dialer" : ""}>
                   <div className="nav-icon shining glow-blue"><PhoneCall size={18} /></div>
@@ -303,6 +338,21 @@ export default function Sidebar({ user, isAdmin }: { user: DashboardUser, isAdmi
                     </span>
                   )}
                   {isCollapsed && unassignedCount > 0 && (
+                    <div style={{ position: 'absolute', top: 6, right: 6, width: 8, height: 8, background: '#ef4444', borderRadius: '50%' }} />
+                  )}
+                </Link>
+                <Link href="/technical/access" className={`nav-item ${pathname === '/technical/access' ? 'active' : ''}`} title={isCollapsed ? "Access Sheet" : ""}>
+                  <div className="nav-icon shining glow-green"><Database size={18} /></div>
+                  {!isCollapsed && <span className="nav-text">Access Sheet</span>}
+                  {!isCollapsed && pathname !== '/technical/access' && pendingAccessCount > 0 && (
+                    <span style={{
+                      background: '#ef4444', color: 'var(--text-primary)', fontSize: '0.7rem', fontWeight: 600,
+                      padding: '2px 8px', borderRadius: '12px', marginLeft: 'auto'
+                    }}>
+                      {pendingAccessCount}
+                    </span>
+                  )}
+                  {isCollapsed && pathname !== '/technical/access' && pendingAccessCount > 0 && (
                     <div style={{ position: 'absolute', top: 6, right: 6, width: 8, height: 8, background: '#ef4444', borderRadius: '50%' }} />
                   )}
                 </Link>

@@ -16,6 +16,7 @@ type UpsellFormItem = {
   amount2: string
   amount3: string
   discount: string
+  manualAccessType: string
   savedAmount1?: number | null
   savedAmount2?: number | null
   savedAmount3?: number | null
@@ -37,7 +38,7 @@ export default function EditLeadModal({
   dropdowns = {},
   onSaveSuccess
 }: { 
-  lead: Pick<import('@prisma/client').Lead,'id'|'name'|'uniqueId'|'mobileNumber'> & Partial<{[K in keyof import('@prisma/client').Lead]: import('@prisma/client').Lead[K] extends Date|null ? import('@prisma/client').Lead[K]|string : import('@prisma/client').Lead[K]|null} > & { upsells?: { id?: string; paymentFor: string; courseType?: string | null; amount: number; amount1?: number | null; amount2?: number | null; amount3?: number | null; amount1Date?: Date | string | null; amount2Date?: Date | string | null; amount3Date?: Date | string | null; amount1ByName?: string | null; amount2ByName?: string | null; amount3ByName?: string | null; discount?: number | null; note?: string | null }[] }, 
+  lead: Pick<import('@prisma/client').Lead,'id'|'name'|'uniqueId'|'mobileNumber'> & Partial<{[K in keyof import('@prisma/client').Lead]: import('@prisma/client').Lead[K] extends Date|null ? import('@prisma/client').Lead[K]|string : import('@prisma/client').Lead[K]|null} > & { upsells?: { id?: string; paymentFor: string; courseType?: string | null; amount: number; amount1?: number | null; amount2?: number | null; amount3?: number | null; amount1Date?: Date | string | null; amount2Date?: Date | string | null; amount3Date?: Date | string | null; amount1ByName?: string | null; amount2ByName?: string | null; amount3ByName?: string | null; discount?: number | null; manualAccessType?: string | null; note?: string | null }[] }, 
   onClose: () => void, 
   webinars?: (string|import('@prisma/client').WebinarMaster)[],
   executives?: import('@/lib/view-types').Person[],
@@ -72,11 +73,13 @@ export default function EditLeadModal({
     amount3: lead.amount3 || '',
     discount: lead.discount || '',
     courseType: inferredCourseType,
+    manualAccessType: lead.manualAccessType || '',
     leadStatus: lead.leadStatus || 'IN_PROGRESS'
   }
   
   const [formData, setFormData] = useState(defaultFormData)
   const [initialFormData, ] = useState(defaultFormData)
+  const [accessPopupError, setAccessPopupError] = useState<string | null>(null)
   const [upsells, setUpsells] = useState<UpsellFormItem[]>(() =>
     (lead.upsells || []).map(u => ({
       id: u.id,
@@ -87,6 +90,7 @@ export default function EditLeadModal({
       amount2: u.amount2 ? String(u.amount2) : '',
       amount3: u.amount3 ? String(u.amount3) : '',
       discount: u.discount ? String(u.discount) : '',
+      manualAccessType: u.manualAccessType || '',
       savedAmount1: u.amount1,
       savedAmount2: u.amount2,
       savedAmount3: u.amount3,
@@ -209,6 +213,8 @@ export default function EditLeadModal({
     setFormData(prev => ({ ...prev, [name]: value }))
   }
 
+  const getFullCourseAmount = (cType?: string | null) => (cType === 'ASTRO' ? 19500 : 15999)
+
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault()
     if (isReadOnly) {
@@ -225,6 +231,19 @@ export default function EditLeadModal({
         toast.error('Mobile number is required.')
         return
       }
+    }
+
+    const primaryFullThreshold = getFullCourseAmount(formData.courseType)
+    if (formData.manualAccessType === 'FULL' && courseSubtotal + (Number(formData.discount) || 0) < primaryFullThreshold) {
+      setAccessPopupError('Amount is not match with full payment')
+      return
+    }
+    const invalidUpsellFull = upsells.find(u =>
+      u.paymentFor === 'COURSE' && u.manualAccessType === 'FULL' && getUpsellAmount(u) + (Number(u.discount) || 0) < getFullCourseAmount(u.courseType)
+    )
+    if (invalidUpsellFull) {
+      setAccessPopupError('Amount is not match with full payment')
+      return
     }
 
     setIsSaving(true)
@@ -246,6 +265,7 @@ export default function EditLeadModal({
         amount3: formData.amount3 ? Number(formData.amount3) : null,
         discount: formData.discount ? Number(formData.discount) : null,
         courseType: formData.courseType,
+        manualAccessType: formData.manualAccessType || null,
         upsells: upsells
           .filter(u => getUpsellAmount(u) > 0 || u.note.trim() !== '')
           .map(u => ({
@@ -258,6 +278,7 @@ export default function EditLeadModal({
               amount2: u.amount2 ? Number(u.amount2) : null,
               amount3: u.amount3 ? Number(u.amount3) : null,
               discount: u.discount ? Number(u.discount) : null,
+              manualAccessType: u.manualAccessType || null,
             } : {}),
             note: u.note.trim() || null
           })),
@@ -754,6 +775,27 @@ export default function EditLeadModal({
                     <label style={labelStyle}>Course Subtotal</label>
                     <div style={{ ...readOnlyTextStyle, fontSize: '0.95rem', fontWeight: 600, color: '#60a5fa', paddingTop: '6px' }}>₹{courseSubtotal}</div>
                   </div>
+                  <div>
+                    <label style={labelStyle}>Send for Access (Manual)</label>
+                    <select
+                      name="manualAccessType"
+                      value={formData.manualAccessType}
+                      disabled={isReadOnly}
+                      onChange={(e) => {
+                        const val = e.target.value
+                        if (val === 'FULL' && courseSubtotal + (Number(formData.discount) || 0) < getFullCourseAmount(formData.courseType)) {
+                          setAccessPopupError('Amount is not match with full payment')
+                          return
+                        }
+                        setFormData(prev => ({ ...prev, manualAccessType: val }))
+                      }}
+                      style={effectiveInputStyle}
+                    >
+                      <option value="">-- Select --</option>
+                      <option value="HALF">For Half Access</option>
+                      <option value="FULL">For Full Access</option>
+                    </select>
+                  </div>
                 </div>
               </div>
 
@@ -772,7 +814,7 @@ export default function EditLeadModal({
                   {!isReadOnly && (
                     <button
                       type="button"
-                      onClick={() => setUpsells(prev => [...prev, { paymentFor: 'CONSULTANCY', courseType: 'ASTRO', amount: '', amount1: '', amount2: '', amount3: '', discount: '', note: '' }])}
+                      onClick={() => setUpsells(prev => [...prev, { paymentFor: 'CONSULTANCY', courseType: 'ASTRO', amount: '', amount1: '', amount2: '', amount3: '', discount: '', manualAccessType: '', note: '' }])}
                       style={{
                         display: 'flex',
                         alignItems: 'center',
@@ -980,6 +1022,26 @@ export default function EditLeadModal({
                                   ₹{getUpsellAmount(u)}
                                 </div>
                               </div>
+                              <div>
+                                <label style={labelStyle}>Send for Access (Manual)</label>
+                                <select
+                                  value={u.manualAccessType}
+                                  disabled={isReadOnly}
+                                  onChange={(e) => {
+                                    const val = e.target.value
+                                    if (val === 'FULL' && getUpsellAmount(u) + (Number(u.discount) || 0) < getFullCourseAmount(u.courseType)) {
+                                      setAccessPopupError('Amount is not match with full payment')
+                                      return
+                                    }
+                                    setUpsells(prev => prev.map((item, i) => i === idx ? { ...item, manualAccessType: val } : item))
+                                  }}
+                                  style={effectiveInputStyle}
+                                >
+                                  <option value="">-- Select --</option>
+                                  <option value="HALF">For Half Access</option>
+                                  <option value="FULL">For Full Access</option>
+                                </select>
+                              </div>
                             </div>
                           )}
                         </div>
@@ -1138,6 +1200,41 @@ export default function EditLeadModal({
                 Discard Changes
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {accessPopupError && (
+        <div style={{
+          position: 'fixed', top: 0, left: 0, right: 0, bottom: 0,
+          background: 'rgba(0,0,0,0.65)', backdropFilter: 'blur(3px)',
+          display: 'flex', alignItems: 'center', justifyContent: 'center',
+          zIndex: 1200, padding: '16px'
+        }}>
+          <div className="glass-panel" style={{ width: '100%', maxWidth: '400px', border: '1px solid rgba(239, 68, 68, 0.4)', textAlign: 'center', padding: '24px' }}>
+            <h3 style={{ color: '#f87171', fontSize: '1.1rem', fontWeight: 600, margin: '0 0 10px 0' }}>Amount Mismatch</h3>
+            <p style={{ color: 'var(--text-primary)', fontSize: '0.95rem', fontWeight: 500, margin: '0 0 8px 0' }}>
+              {accessPopupError}
+            </p>
+            <p style={{ color: 'var(--text-muted)', fontSize: '0.82rem', margin: '0 0 20px 0', lineHeight: 1.45 }}>
+              Full access requires Course Subtotal + Discount to be at least ₹15,999 for Vastu or ₹19,500 for Astro.
+            </p>
+            <button
+              type="button"
+              onClick={() => setAccessPopupError(null)}
+              style={{
+                background: '#3b82f6',
+                color: '#fff',
+                border: 'none',
+                padding: '8px 24px',
+                borderRadius: '6px',
+                fontSize: '0.9rem',
+                fontWeight: 600,
+                cursor: 'pointer'
+              }}
+            >
+              OK
+            </button>
           </div>
         </div>
       )}

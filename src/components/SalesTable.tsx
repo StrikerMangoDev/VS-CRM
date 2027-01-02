@@ -7,10 +7,10 @@ import type { LeadPage,LeadQuery } from '@/lib/lead-query';
 import toast from 'react-hot-toast';
 
 import { useState,useEffect,useCallback,useRef } from 'react';
-import { removeLeadFromSheetAction,updateLeadStatusAction } from '@/app/actions/lead';
+import { removeLeadFromSheetAction,updateLeadStatusAction,createSalesExecutiveLeadAction } from '@/app/actions/lead';
 import { initiateCallAction,checkCallStatusAction,saveCallLogAction } from '@/app/actions/call';
 import AddColumnModal from '@/components/AddColumnModal';
-import { Trash2,Eye,RefreshCcw,History,Calendar,ChevronDown,MessageSquare,Send,Check,X,PhoneCall,AlertTriangle,ArrowRightLeft,PhoneOff } from 'lucide-react';
+import { Trash2,Eye,RefreshCcw,History,Calendar,ChevronDown,MessageSquare,Send,Check,X,PhoneCall,AlertTriangle,ArrowRightLeft,PhoneOff,MessageCircle,Phone,Plus } from 'lucide-react';
 import EditLeadModal from './EditLeadModal';
 import LeadHistoryModal from '@/components/LeadHistoryModal';
 import DatePicker from 'react-datepicker';
@@ -58,6 +58,22 @@ export default function SalesTable({ initialPage, webinarFilter, isAdmin = false
   const [isCallConnected, setIsCallConnected] = useState(false)
   const [, setHasCallBeenLive] = useState(false)
   const [callRefId, setCallRefId] = useState<string | null>(null)
+  const [localCallType, setLocalCallType] = useState<'WHATSAPP' | 'NORMAL' | null>(null)
+  const [isSavingLocalCall, setIsSavingLocalCall] = useState(false)
+  const [showNewLeadModal, setShowNewLeadModal] = useState(false)
+  const [isCreatingLead, setIsCreatingLead] = useState(false)
+  const [newLeadForm, setNewLeadForm] = useState({
+    name: '',
+    mobileNumber: '',
+    email: '',
+    webinarId: webinarFilter || '',
+    state: ''
+  })
+  const [duplicateLeadInfo, setDuplicateLeadInfo] = useState<{
+    leadUniqueId: string
+    webinarId: string
+    assignedTo: string
+  } | null>(null)
   const latestCallRef = useRef<string | null>(null)
   useEffect(() => { latestCallRef.current = callRefId }, [callRefId])
   const callDurationRef = useRef(0)
@@ -104,8 +120,67 @@ export default function SalesTable({ initialPage, webinarFilter, isAdmin = false
     return () => clearInterval(interval);
   }, [isCallConnected]);
 
+  const startLocalCall = (lead: import('@/lib/lead-query').LeadRow, type: 'WHATSAPP' | 'NORMAL') => {
+    if (isCalling) return;
+    const prefix = type === 'WHATSAPP' ? 'local_whatsapp' : 'local_normal';
+    setActiveCallLead(lead);
+    setLocalCallType(type);
+    setIsCalling(true);
+    setCallDuration(0);
+    setIsCallConnected(true);
+    setHasCallBeenLive(true);
+    setCallRefId(`${prefix}_${Date.now()}_${lead.id}`);
+    setCallStatusMessage(type === 'WHATSAPP' ? 'WhatsApp Call in progress' : 'Normal Call in progress');
+  };
+
+  const endLocalCall = async () => {
+    if (!activeCallLead || !callRefId || !localCallType || isSavingLocalCall) return;
+    setIsCallConnected(false);
+    setIsSavingLocalCall(true);
+    const finalDuration = callDurationRef.current;
+    const currentType = localCallType;
+    const lead = activeCallLead;
+    const ref = callRefId;
+    try {
+      const result = await saveCallLogAction({
+        leadId: lead.id,
+        refId: ref,
+        duration: finalDuration,
+        callType: currentType
+      });
+      if (result.success && result.callRecord) {
+        const newStatus = result.callStatus;
+        const newCallRecord = result.callRecord;
+        setLocalLeads((prev) => prev.map((l) => l.id === lead.id ? {
+          ...l,
+          callStatus: newStatus,
+          updatedAt: new Date(),
+          callRecords: [newCallRecord, ...(l.callRecords || []).filter(record => record.id !== newCallRecord.id)]
+        } : l));
+        setPowerDialerLeads((prev) => prev.map((l) => l.id === lead.id ? {
+          ...l,
+          callStatus: newStatus,
+          updatedAt: new Date(),
+          callRecords: [newCallRecord, ...(l.callRecords || []).filter(record => record.id !== newCallRecord.id)]
+        } : l));
+        setEditingLeadId(lead.id);
+        toast.success(`${currentType === 'WHATSAPP' ? 'WhatsApp Call' : 'Normal Call'} saved (${newCallRecord.duration}s)`);
+      } else if (result.error) {
+        toast.error(result.error);
+      }
+    } catch {
+      toast.error('Failed to save call log');
+    } finally {
+      setIsSavingLocalCall(false);
+      setIsCalling(false);
+      setActiveCallLead(null);
+      setCallRefId(null);
+      setLocalCallType(null);
+    }
+  };
+
   useEffect(() => {
-    if (!isCalling || !callRefId) return;
+    if (!isCalling || !callRefId || localCallType) return;
 
     let cancelled = false;
     const interval = setInterval(async () => {
@@ -191,7 +266,7 @@ export default function SalesTable({ initialPage, webinarFilter, isAdmin = false
       cancelled = true;
       clearInterval(interval);
     };
-  }, [isCalling, callRefId, activeCallLead, setLocalLeads]);
+  }, [isCalling, callRefId, localCallType, activeCallLead, setLocalLeads]);
 
   const formatDuration = (seconds: number) => {
     const m = Math.floor(seconds / 60)
@@ -437,6 +512,23 @@ export default function SalesTable({ initialPage, webinarFilter, isAdmin = false
           </div>
 
           <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
+            {sheetName === 'SALES' && !isClosed && (
+              <button
+                onClick={() => {
+                  setNewLeadForm({
+                    name: '',
+                    mobileNumber: '',
+                    email: '',
+                    webinarId: webinarFilter || '',
+                    state: ''
+                  });
+                  setShowNewLeadModal(true);
+                }}
+                style={{ display: 'flex', alignItems: 'center', gap: '6px', padding: '6px 14px', background: '#3b82f6', color: '#fff', borderRadius: '6px', fontWeight: 600, border: 'none', cursor: 'pointer', fontSize: '0.85rem' }}
+              >
+                <Plus size={14} /> New Lead
+              </button>
+            )}
             {/* Start Calling Button moved here */}
             {!isClosed && (
               <button
@@ -1131,6 +1223,30 @@ export default function SalesTable({ initialPage, webinarFilter, isAdmin = false
                     {formatDuration(callDuration)}
                   </div>
                 )}
+                {localCallType && (
+                  <button
+                    type="button"
+                    onClick={endLocalCall}
+                    disabled={isSavingLocalCall}
+                    style={{
+                      background: '#ef4444',
+                      color: '#fff',
+                      border: 'none',
+                      padding: '10px 20px',
+                      borderRadius: '8px',
+                      fontSize: '0.9rem',
+                      fontWeight: 600,
+                      cursor: isSavingLocalCall ? 'wait' : 'pointer',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '8px',
+                      marginTop: '4px'
+                    }}
+                  >
+                    <PhoneOff size={16} />
+                    {isSavingLocalCall ? 'Saving...' : 'End & Save Call'}
+                  </button>
+                )}
                 {/* End Call button removed as per request */}
               </div>
             ) : (
@@ -1138,6 +1254,153 @@ export default function SalesTable({ initialPage, webinarFilter, isAdmin = false
                 Preparing call...
               </div>
             )}
+          </div>
+        </div></BodyPortal>
+      )}
+
+      {showNewLeadModal && (
+        <BodyPortal><div style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, background: 'rgba(0,0,0,0.65)', backdropFilter: 'blur(4px)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 2000, padding: '16px' }}>
+          <div className="glass-panel" style={{ width: '100%', maxWidth: '460px', border: '1px solid var(--card-border)' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px' }}>
+              <h3 style={{ color: 'var(--foreground)', fontSize: '1.2rem', fontWeight: 600, margin: 0 }}>Add New Lead</h3>
+              <button onClick={() => setShowNewLeadModal(false)} style={{ background: 'transparent', border: 'none', color: 'var(--text-muted)', cursor: 'pointer' }}><X size={20} /></button>
+            </div>
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault()
+                if (isCreatingLead) return
+                setIsCreatingLead(true)
+                try {
+                  const res = await createSalesExecutiveLeadAction(newLeadForm)
+                  if ('error' in res && res.error) {
+                    toast.error(res.error)
+                  } else if (res.duplicate) {
+                    setDuplicateLeadInfo({
+                      leadUniqueId: res.leadUniqueId,
+                      webinarId: res.webinarId,
+                      assignedTo: res.assignedTo
+                    })
+                  } else if (res.lead) {
+                    setLocalLeads(prev => [res.lead, ...prev])
+                    setShowNewLeadModal(false)
+                    toast.success('New lead added and assigned to you!')
+                    router.refresh()
+                  }
+                } catch (err) {
+                  toast.error(actionErrorMessage(err, 'Failed to add lead'))
+                } finally {
+                  setIsCreatingLead(false)
+                }
+              }}
+              style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}
+            >
+              <div>
+                <label style={{ display: 'block', color: 'var(--text-muted)', fontSize: '0.82rem', marginBottom: '6px' }}>Name <span style={{ color: 'var(--danger)' }}>*</span></label>
+                <input
+                  required
+                  type="text"
+                  value={newLeadForm.name}
+                  onChange={e => setNewLeadForm(prev => ({ ...prev, name: e.target.value }))}
+                  placeholder="Enter lead name"
+                  style={{ width: '100%', padding: '10px 12px', background: 'var(--background)', border: '1px solid var(--card-border)', borderRadius: '6px', color: 'var(--foreground)' }}
+                />
+              </div>
+              <div>
+                <label style={{ display: 'block', color: 'var(--text-muted)', fontSize: '0.82rem', marginBottom: '6px' }}>Mobile Number <span style={{ color: 'var(--danger)' }}>*</span></label>
+                <input
+                  required
+                  type="text"
+                  value={newLeadForm.mobileNumber}
+                  onChange={e => setNewLeadForm(prev => ({ ...prev, mobileNumber: e.target.value }))}
+                  placeholder="Enter mobile number"
+                  style={{ width: '100%', padding: '10px 12px', background: 'var(--background)', border: '1px solid var(--card-border)', borderRadius: '6px', color: 'var(--foreground)' }}
+                />
+              </div>
+              <div>
+                <label style={{ display: 'block', color: 'var(--text-muted)', fontSize: '0.82rem', marginBottom: '6px' }}>Email</label>
+                <input
+                  type="email"
+                  value={newLeadForm.email}
+                  onChange={e => setNewLeadForm(prev => ({ ...prev, email: e.target.value }))}
+                  placeholder="Enter email (optional)"
+                  style={{ width: '100%', padding: '10px 12px', background: 'var(--background)', border: '1px solid var(--card-border)', borderRadius: '6px', color: 'var(--foreground)' }}
+                />
+              </div>
+              <div>
+                <label style={{ display: 'block', color: 'var(--text-muted)', fontSize: '0.82rem', marginBottom: '6px' }}>Webinar</label>
+                <select
+                  value={newLeadForm.webinarId}
+                  onChange={e => setNewLeadForm(prev => ({ ...prev, webinarId: e.target.value }))}
+                  style={{ width: '100%', padding: '10px 12px', background: 'var(--background)', border: '1px solid var(--card-border)', borderRadius: '6px', color: 'var(--foreground)' }}
+                >
+                  <option value="">-- Select Webinar --</option>
+                  {webinars.map(w => (
+                    <option key={w.id} value={w.id}>{w.id} - {w.name}</option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label style={{ display: 'block', color: 'var(--text-muted)', fontSize: '0.82rem', marginBottom: '6px' }}>State</label>
+                <input
+                  type="text"
+                  value={newLeadForm.state}
+                  onChange={e => setNewLeadForm(prev => ({ ...prev, state: e.target.value }))}
+                  placeholder="Enter state (optional)"
+                  style={{ width: '100%', padding: '10px 12px', background: 'var(--background)', border: '1px solid var(--card-border)', borderRadius: '6px', color: 'var(--foreground)' }}
+                />
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', marginTop: '8px' }}>
+                <button
+                  type="button"
+                  onClick={() => setShowNewLeadModal(false)}
+                  style={{ padding: '8px 16px', background: 'transparent', border: '1px solid var(--card-border)', borderRadius: '6px', color: 'var(--text-muted)', cursor: 'pointer' }}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={isCreatingLead}
+                  style={{ padding: '8px 18px', background: '#3b82f6', border: 'none', borderRadius: '6px', color: '#fff', fontWeight: 600, cursor: isCreatingLead ? 'wait' : 'pointer' }}
+                >
+                  {isCreatingLead ? 'Checking & Saving...' : 'Save Lead'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div></BodyPortal>
+      )}
+
+      {duplicateLeadInfo && (
+        <BodyPortal><div style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, background: 'rgba(0,0,0,0.7)', backdropFilter: 'blur(4px)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 2100, padding: '16px' }}>
+          <div className="glass-panel" style={{ width: '100%', maxWidth: '420px', border: '1px solid rgba(245, 158, 11, 0.45)', padding: '24px', textAlign: 'center' }}>
+            <div style={{ width: '48px', height: '48px', borderRadius: '50%', background: 'rgba(245, 158, 11, 0.15)', color: '#fbbf24', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 14px' }}>
+              <AlertTriangle size={24} />
+            </div>
+            <h3 style={{ color: '#fbbf24', fontSize: '1.15rem', fontWeight: 600, margin: '0 0 8px' }}>Lead Already Added</h3>
+            <p style={{ color: 'var(--text-primary)', fontSize: '0.92rem', margin: '0 0 16px', lineHeight: 1.45 }}>
+              This lead is already added in Sales Master Sheet.
+            </p>
+            <div style={{ background: 'var(--table-hover)', border: '1px solid var(--card-border)', borderRadius: '8px', padding: '12px', textAlign: 'left', display: 'flex', flexDirection: 'column', gap: '6px', marginBottom: '20px', fontSize: '0.85rem' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                <span style={{ color: 'var(--text-muted)' }}>Lead ID:</span>
+                <span style={{ color: '#60a5fa', fontWeight: 600 }}>{duplicateLeadInfo.leadUniqueId}</span>
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                <span style={{ color: 'var(--text-muted)' }}>Webinar:</span>
+                <span style={{ color: 'var(--text-primary)', fontWeight: 500 }}>{duplicateLeadInfo.webinarId}</span>
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                <span style={{ color: 'var(--text-muted)' }}>Assigned To:</span>
+                <span style={{ color: duplicateLeadInfo.assignedTo === 'Unassigned' ? '#f87171' : '#4ade80', fontWeight: 600 }}>{duplicateLeadInfo.assignedTo}</span>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setDuplicateLeadInfo(null)}
+              style={{ background: '#3b82f6', color: '#fff', border: 'none', padding: '9px 24px', borderRadius: '6px', fontSize: '0.9rem', fontWeight: 600, cursor: 'pointer' }}
+            >
+              OK
+            </button>
           </div>
         </div></BodyPortal>
       )}
@@ -1208,13 +1471,14 @@ export default function SalesTable({ initialPage, webinarFilter, isAdmin = false
                   </div>
                 </div>
                 
-                <div style={{ display: 'flex', gap: '12px' }}>
+                <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
                   <button 
                     disabled={isCalling}
                     onClick={() => {
                       if (!isCalling) {
                         const lead = powerDialerLeads[powerDialerIndex];
                         setActiveCallLead(lead);
+                        setLocalCallType(null);
                         setIsCalling(true);
                         setCallDuration(0);
                         setIsCallConnected(false);
@@ -1242,21 +1506,82 @@ export default function SalesTable({ initialPage, webinarFilter, isAdmin = false
                       }
                     }}
                     style={{ 
-                      background: isCallConnected ? '#ef4444' : isCalling ? '#f59e0b' : '#10b981', 
+                      background: isCallConnected && !localCallType ? '#ef4444' : isCalling && !localCallType ? '#f59e0b' : '#10b981', 
                       color: '#fff', 
                       border: 'none', 
-                      padding: '12px 24px', 
+                      padding: '12px 20px', 
                       borderRadius: '8px', 
-                      fontSize: '1rem', 
+                      fontSize: '0.95rem', 
                       fontWeight: 600, 
-                      cursor: isCalling && !isCallConnected ? 'default' : 'pointer', 
+                      cursor: isCalling ? 'default' : 'pointer', 
+                      opacity: isCalling && localCallType ? 0.5 : 1,
                       display: 'flex', 
                       alignItems: 'center', 
                       gap: '8px' 
                     }}
                   >
-                    {isCallConnected ? <PhoneOff size={20} /> : <PhoneCall size={20} className={isCalling ? 'animate-pulse' : ''} />}
-                    {isCallConnected ? `In Call (${formatDuration(callDuration)})` : isCalling ? 'Ringing...' : 'Call Now'}
+                    {isCallConnected && !localCallType ? <PhoneOff size={18} /> : <PhoneCall size={18} className={isCalling && !localCallType ? 'animate-pulse' : ''} />}
+                    {isCallConnected && !localCallType ? `In Call (${formatDuration(callDuration)})` : isCalling && !localCallType ? 'Ringing...' : 'Call Now'}
+                  </button>
+
+                  <button
+                    disabled={isCalling && localCallType !== 'WHATSAPP'}
+                    onClick={() => {
+                      if (isCalling && localCallType === 'WHATSAPP') {
+                        void endLocalCall();
+                      } else if (!isCalling) {
+                        startLocalCall(powerDialerLeads[powerDialerIndex], 'WHATSAPP');
+                      }
+                    }}
+                    style={{
+                      background: isCalling && localCallType === 'WHATSAPP' ? '#ef4444' : '#16a34a',
+                      color: '#fff',
+                      border: 'none',
+                      padding: '12px 20px',
+                      borderRadius: '8px',
+                      fontSize: '0.95rem',
+                      fontWeight: 600,
+                      cursor: isCalling && localCallType !== 'WHATSAPP' ? 'not-allowed' : isSavingLocalCall ? 'wait' : 'pointer',
+                      opacity: isCalling && localCallType !== 'WHATSAPP' ? 0.5 : 1,
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '8px'
+                    }}
+                  >
+                    {isCalling && localCallType === 'WHATSAPP' ? <PhoneOff size={18} /> : <MessageCircle size={18} />}
+                    {isCalling && localCallType === 'WHATSAPP'
+                      ? (isSavingLocalCall ? 'Saving...' : `End WhatsApp (${formatDuration(callDuration)})`)
+                      : 'WhatsApp Call'}
+                  </button>
+
+                  <button
+                    disabled={isCalling && localCallType !== 'NORMAL'}
+                    onClick={() => {
+                      if (isCalling && localCallType === 'NORMAL') {
+                        void endLocalCall();
+                      } else if (!isCalling) {
+                        startLocalCall(powerDialerLeads[powerDialerIndex], 'NORMAL');
+                      }
+                    }}
+                    style={{
+                      background: isCalling && localCallType === 'NORMAL' ? '#ef4444' : '#2563eb',
+                      color: '#fff',
+                      border: 'none',
+                      padding: '12px 20px',
+                      borderRadius: '8px',
+                      fontSize: '0.95rem',
+                      fontWeight: 600,
+                      cursor: isCalling && localCallType !== 'NORMAL' ? 'not-allowed' : isSavingLocalCall ? 'wait' : 'pointer',
+                      opacity: isCalling && localCallType !== 'NORMAL' ? 0.5 : 1,
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '8px'
+                    }}
+                  >
+                    {isCalling && localCallType === 'NORMAL' ? <PhoneOff size={18} /> : <Phone size={18} />}
+                    {isCalling && localCallType === 'NORMAL'
+                      ? (isSavingLocalCall ? 'Saving...' : `End Normal (${formatDuration(callDuration)})`)
+                      : 'Normal Call'}
                   </button>
                 </div>
               </div>

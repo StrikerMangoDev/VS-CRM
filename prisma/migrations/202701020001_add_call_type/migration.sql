@@ -1,0 +1,2 @@
+-- AlterTable
+ALTER TABLE "CallRecord" ADD COLUMN "callType" TEXT NOT NULL DEFAULT 'SMARTFLO';

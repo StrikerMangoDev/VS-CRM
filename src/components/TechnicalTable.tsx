@@ -4,12 +4,12 @@ import { useLeadPage,usePageNumber } from '@/hooks/use-lead-page'
 import type { LeadPage } from '@/lib/lead-query'
 
 import { useState,useTransition,useEffect,useRef } from 'react'
-import { updateTechnicalStageAction,updateWhatsAppStatusAction,updateAccessDetailsAction } from '@/app/actions/lead'
+import { updateTechnicalStageAction,updateWhatsAppStatusAction,updateAccessDetailsAction,updateUpsellAccessTypeAction } from '@/app/actions/lead'
 import { initiateCallAction,checkCallStatusAction,saveCallLogAction } from '@/app/actions/call'
 import { PhoneCall,PhoneOff } from 'lucide-react'
 import type { Lead } from '@prisma/client'
 
-export default function TechnicalTable({ initialPage, tabType, webinarFilter }: { initialPage: LeadPage, webinarFilter?: string | null, tabType: 'daily_paid' | 'welcome_call' | 'access' }) {
+export default function TechnicalTable({ initialPage, tabType, webinarFilter, sheet = 'TECHNICAL', readOnly = false }: { initialPage: LeadPage, webinarFilter?: string | null, tabType: 'daily_paid' | 'welcome_call' | 'access', sheet?: 'TECHNICAL' | 'SALES' | 'RECOVERY', readOnly?: boolean }) {
   const [, startTransition] = useTransition()
   
   const [activeCallLead, setActiveCallLead] = useState<Lead | null>(null)
@@ -101,8 +101,8 @@ export default function TechnicalTable({ initialPage, tabType, webinarFilter }: 
   }
 
   const [pageSize, setPageSize] = useState(15)
-  const [requestedPage,setRequestedPage] = usePageNumber(JSON.stringify({tabType,webinarFilter,pageSize}))
-  const pageData=useLeadPage(initialPage,{sheet:'TECHNICAL',page:requestedPage,size:pageSize,tab:tabType,webinar:webinarFilter||''})
+  const [requestedPage,setRequestedPage] = usePageNumber(JSON.stringify({sheet,tabType,webinarFilter,pageSize}))
+  const pageData=useLeadPage(initialPage,{sheet,page:requestedPage,size:pageSize,tab:tabType,webinar:webinarFilter||''})
   const leads=pageData.rows
   const currentPage=Math.min(requestedPage,Math.max(1,Math.ceil(pageData.total/pageSize)))
   const setCurrentPage=(next:number|((page:number)=>number))=>setRequestedPage(typeof next==='function'?next(currentPage):next)
@@ -142,13 +142,14 @@ export default function TechnicalTable({ initialPage, tabType, webinarFilter }: 
     })
   }
 
-  const handleAccessDetailsChange = (leadId: string, field: 'status' | 'type', value: string) => {
+  const handleAccessDetailsChange = (leadId: string, field: 'status' | 'type' | 'remark', value: string) => {
     const lead = leads.find(l => l.id === leadId)
     if (!lead) return
     const status = field === 'status' ? value : lead.accessStatus
     const type = field === 'type' ? value : lead.accessType
+    const remark = field === 'remark' ? value : lead.accessRemark
     startTransition(async () => {
-      await updateAccessDetailsAction(leadId, status, type || null)
+      await updateAccessDetailsAction(leadId, status, type || null, remark ?? null)
     })
   }
 
@@ -163,7 +164,7 @@ export default function TechnicalTable({ initialPage, tabType, webinarFilter }: 
             </th>
             <th>Lead ID</th>
             {tabType !== 'daily_paid' && <th>Name</th>}
-            <th>Mobile</th>
+            <th>{tabType === 'access' ? 'Mobile & Email' : 'Mobile'}</th>
             {tabType === 'daily_paid' ? (
               <>
                 <th>Webinar ID</th>
@@ -171,13 +172,15 @@ export default function TechnicalTable({ initialPage, tabType, webinarFilter }: 
               </>
             ) : tabType === 'access' ? (
               <>
-                <th>Email</th>
                 <th>Webinar ID</th>
                 <th>State</th>
+                <th>Course</th>
+                <th>Upsell</th>
                 <th>Total Paid</th>
                 <th>Update Status</th>
                 <th>Access Status</th>
                 <th>Access Type</th>
+                <th style={{ minWidth: '220px' }}>Remark</th>
               </>
             ) : (
               <>
@@ -289,88 +292,193 @@ export default function TechnicalTable({ initialPage, tabType, webinarFilter }: 
                 <td style={{ color: 'var(--text-muted)', fontWeight: 500 }}>{lead.uniqueId}</td>
                 <td style={{ color: 'var(--text-primary)', whiteSpace: 'nowrap', maxWidth: '140px', overflow: 'hidden', textOverflow: 'ellipsis' }} title={lead.name}>{lead.name}</td>
                 <td style={{ color: 'var(--text-muted)' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                    <span>{lead.mobileNumber}</span>
-                    <button 
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setActiveCallLead(lead);
-                        setIsCalling(true);
-                        setCallDuration(0);
-                        setIsCallConnected(false);
-                        setCallRefId(null);
-                        setHasCallBeenLive(false);
-                        setCallStatusMessage('Initiating call...');
-                        initiateCallAction(lead.id).then(res => {
-                          if (res.error) {
-                            setCallStatusMessage(res.error);
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                      <span style={{ whiteSpace: 'nowrap' }}>{lead.mobileNumber}</span>
+                      <button 
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setActiveCallLead(lead);
+                          setIsCalling(true);
+                          setCallDuration(0);
+                          setIsCallConnected(false);
+                          setCallRefId(null);
+                          setHasCallBeenLive(false);
+                          setCallStatusMessage('Initiating call...');
+                          initiateCallAction(lead.id).then(res => {
+                            if (res.error) {
+                              setCallStatusMessage(res.error);
+                              setTimeout(() => {
+                                setIsCalling(false);
+                                setActiveCallLead(null);
+                              }, 3000);
+                            } else { 
+                              if (res.ref_id) setCallRefId(res.ref_id);
+                              setCallStatusMessage('Calling your phone... Please answer');
+                            }
+                          }).catch(() => {
+                            setCallStatusMessage('Failed to initiate call.');
                             setTimeout(() => {
                               setIsCalling(false);
                               setActiveCallLead(null);
                             }, 3000);
-                          } else { 
-                            if (res.ref_id) setCallRefId(res.ref_id);
-                            setCallStatusMessage('Calling your phone... Please answer');
-                          }
-                        }).catch(() => {
-                          setCallStatusMessage('Failed to initiate call.');
-                          setTimeout(() => {
-                            setIsCalling(false);
-                            setActiveCallLead(null);
-                          }, 3000);
-                        });
-                      }}
-                      style={{ 
-                        padding: '4px 6px', 
-                        background: 'rgba(34, 197, 94, 0.1)', 
-                        color: 'var(--success)', 
-                        border: '1px solid rgba(34, 197, 94, 0.2)', 
-                        borderRadius: '6px', 
-                        display: 'flex', 
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        transition: 'all 0.2s',
-                        cursor: 'pointer'
-                      }} 
-                      title="Call"
-                    >
-                      <PhoneCall size={14} />
-                    </button>
+                          });
+                        }}
+                        style={{ 
+                          padding: '4px 6px', 
+                          background: 'rgba(34, 197, 94, 0.1)', 
+                          color: 'var(--success)', 
+                          border: '1px solid rgba(34, 197, 94, 0.2)', 
+                          borderRadius: '6px', 
+                          display: 'flex', 
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          transition: 'all 0.2s',
+                          cursor: 'pointer'
+                        }} 
+                        title="Call"
+                      >
+                        <PhoneCall size={14} />
+                      </button>
+                    </div>
+                    {tabType === 'access' && (
+                      <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', whiteSpace: 'nowrap', maxWidth: '180px', overflow: 'hidden', textOverflow: 'ellipsis' }} title={lead.email || '-'}>
+                        {lead.email || '-'}
+                      </div>
+                    )}
                   </div>
                 </td>
-                {tabType === 'access' && (
+                {tabType === 'access' && (() => {
+                  const allUpsells = lead.upsells || []
+                  const allUpsellTotal = allUpsells.reduce((sum, u) => sum + (Number(u.amount) || 0), 0)
+                  const courseUpsells = allUpsells.filter(u => u.paymentFor === 'COURSE')
+                  const qualifiedCourseUpsells = courseUpsells.filter(u => Boolean(u.manualAccessType))
+                  const upsellAmount = qualifiedCourseUpsells.reduce((sum, u) => sum + (Number(u.amount) || 0), 0)
+                  const installmentSum = (Number(lead.amount1) || 0) + (Number(lead.amount2) || 0) + (Number(lead.amount3) || 0)
+                  const rawCourseAmount = installmentSum > 0 ? installmentSum : Math.max(0, (lead.totalPayment || 0) - allUpsellTotal)
+                  const rawCourseCategory = (() => {
+                    if (rawCourseAmount <= 0) return '-'
+                    if (lead.courseType === 'VASTU') return 'Course (Vastu)'
+                    if (lead.courseType === 'ASTRO') return 'Course (Astro)'
+                    const wHint = `${lead.webinarId || ''} ${lead.webinarName || ''}`.toLowerCase()
+                    return (wHint.includes('vastu') || (lead.webinarId || '').toUpperCase().startsWith('VST')) ? 'Course (Vastu)' : 'Course (Astro)'
+                  })()
+                  const primaryQualifies = Boolean(lead.manualAccessType)
+                  const courseAmount = primaryQualifies ? rawCourseAmount : 0
+                  const courseCategory = primaryQualifies ? rawCourseCategory : '-'
+                  const upsellCategories = qualifiedCourseUpsells.length > 0
+                    ? Array.from(new Set(qualifiedCourseUpsells.map(u => u.courseType ? `Course (${u.courseType === 'VASTU' ? 'Vastu' : 'Astro'})` : 'Course'))).join(', ')
+                    : '-'
+                  return (
                   <>
-                    <td style={{ color: 'var(--text-muted)' }}>{lead.email || '-'}</td>
-                    <td style={{ color: 'var(--text-muted)' }}>{lead.webinarId || lead.webinarName || '-'}</td>
+                    <td style={{ color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>{lead.webinarId || lead.webinarName || '-'}</td>
                     <td style={{ color: 'var(--text-muted)' }}>{lead.state || '-'}</td>
-                    <td style={{ color: 'var(--success)', fontWeight: 500 }}>₹{lead.totalPayment.toLocaleString('en-IN')}</td>
-                    <td style={{ color: 'var(--text-muted)' }}>
-                      {lead.updateStatusDate ? new Date(lead.updateStatusDate).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : '-'}
+                    <td>
+                      <div style={{ color: 'var(--success)', fontWeight: 600 }}>₹{courseAmount.toLocaleString('en-IN')}</div>
+                      <div style={{ fontSize: '0.73rem', color: courseCategory !== '-' ? '#a78bfa' : 'var(--text-muted)', fontWeight: 500 }}>{courseCategory}</div>
+                      {lead.manualAccessType && (
+                        <div style={{ fontSize: '0.7rem', color: '#fbbf24', fontWeight: 600, marginTop: '2px' }}>
+                          Manual: {lead.manualAccessType === 'FULL' ? 'For Full Access' : 'For Half Access'}
+                        </div>
+                      )}
                     </td>
                     <td>
-                      <select
-                        value={lead.accessStatus}
-                        onChange={(e) => handleAccessDetailsChange(lead.id, 'status', e.target.value)}
-                        style={{
-                          background: 'var(--card-bg)',
-                          border: '1px solid var(--card-border)',
-                          color: lead.accessStatus === 'Done' ? '#4ade80' : 'var(--text-primary)',
-                          padding: '4px 8px',
-                          borderRadius: '4px',
-                          fontSize: '0.8rem',
-                          outline: 'none',
-                          cursor: 'pointer'
-                        }}
-                      >
-                        <option value="Pending">Pending</option>
-                        <option value="Done">Done</option>
-                      </select>
+                      <div style={{ color: upsellAmount > 0 ? '#60a5fa' : 'var(--text-muted)', fontWeight: upsellAmount > 0 ? 600 : 400 }}>₹{upsellAmount.toLocaleString('en-IN')}</div>
+                      <div style={{ fontSize: '0.73rem', color: upsellCategories !== '-' ? 'var(--text-secondary)' : 'var(--text-muted)' }}>{upsellCategories}</div>
+                      {qualifiedCourseUpsells.some(u => u.manualAccessType) && (
+                        <div style={{ fontSize: '0.7rem', color: '#fbbf24', fontWeight: 600, marginTop: '2px' }}>
+                          {qualifiedCourseUpsells
+                            .filter(u => u.manualAccessType)
+                            .map(u => `Manual: ${u.manualAccessType === 'FULL' ? 'For Full Access' : 'For Half Access'}`)
+                            .join(', ')}
+                        </div>
+                      )}
+                    </td>
+                    <td style={{ color: 'var(--text-primary)', fontWeight: 600 }}>₹{(courseAmount + upsellAmount).toLocaleString('en-IN')}</td>
+                    <td style={{ color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>
+                      {(() => {
+                        const sentAt = lead.manualAccessSentAt || lead.updateStatusDate
+                        const sentBy = lead.manualAccessByName || lead.upsells?.find(u => u.manualAccessType && u.manualAccessByName)?.manualAccessByName || null
+                        if (!sentAt && !sentBy) return '-'
+                        return (
+                          <>
+                            {sentAt && (
+                              <>
+                                <div>{new Date(sentAt).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' })}</div>
+                                <div style={{ fontSize: '0.73rem', opacity: 0.85 }}>{new Date(sentAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: true, timeZone: 'Asia/Kolkata' })}</div>
+                              </>
+                            )}
+                            {sentBy && (
+                              <div style={{ fontSize: '0.72rem', color: 'var(--text-secondary)', fontWeight: 500, marginTop: '2px' }}>
+                                ({sentBy})
+                              </div>
+                            )}
+                          </>
+                        )
+                      })()}
                     </td>
                     <td>
-                      <select
-                        value={lead.accessType || ''}
-                        onChange={(e) => handleAccessDetailsChange(lead.id, 'type', e.target.value)}
-                        style={{
+                      {readOnly ? (
+                        <span style={{
+                          color: lead.accessStatus === 'Done' ? '#4ade80' : '#fbbf24',
+                          fontWeight: 600,
+                          fontSize: '0.8rem'
+                        }}>
+                          {lead.accessStatus || 'Pending'}
+                        </span>
+                      ) : (
+                        <select
+                          value={lead.accessStatus}
+                          onChange={(e) => handleAccessDetailsChange(lead.id, 'status', e.target.value)}
+                          style={{
+                            background: 'var(--card-bg)',
+                            border: '1px solid var(--card-border)',
+                            color: lead.accessStatus === 'Done' ? '#4ade80' : 'var(--text-primary)',
+                            padding: '4px 8px',
+                            borderRadius: '4px',
+                            fontSize: '0.8rem',
+                            outline: 'none',
+                            cursor: 'pointer'
+                          }}
+                        >
+                          <option value="Pending">Pending</option>
+                          <option value="Done">Done</option>
+                        </select>
+                      )}
+                    </td>
+                    <td>
+                      {(() => {
+                        const hasCourseUpsells = qualifiedCourseUpsells.length > 0
+                        if (readOnly) {
+                          return (
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', minWidth: '110px' }}>
+                              {primaryQualifies && (
+                                <div>
+                                  {hasCourseUpsells && (
+                                    <div style={{ fontSize: '0.68rem', color: '#a78bfa', fontWeight: 600 }}>
+                                      {courseCategory !== '-' ? courseCategory : '1st Course'}
+                                    </div>
+                                  )}
+                                  <span style={{ fontSize: '0.8rem', color: lead.accessType ? 'var(--text-primary)' : 'var(--text-muted)', fontWeight: 500 }}>
+                                    {lead.accessType || 'Pending'}
+                                  </span>
+                                </div>
+                              )}
+                              {qualifiedCourseUpsells.map((cu) => {
+                                const upsellLabel = cu.courseType ? `Course (${cu.courseType === 'VASTU' ? 'Vastu' : 'Astro'})` : 'Upsell Course'
+                                return (
+                                  <div key={cu.id}>
+                                    <div style={{ fontSize: '0.68rem', color: '#60a5fa', fontWeight: 600 }}>{upsellLabel}</div>
+                                    <span style={{ fontSize: '0.8rem', color: cu.accessType ? 'var(--text-primary)' : 'var(--text-muted)', fontWeight: 500 }}>
+                                      {cu.accessType || 'Pending'}
+                                    </span>
+                                  </div>
+                                )
+                              })}
+                            </div>
+                          )
+                        }
+                        const selectStyle = {
                           background: 'var(--card-bg)',
                           border: '1px solid var(--card-border)',
                           color: 'var(--text-primary)',
@@ -378,17 +486,128 @@ export default function TechnicalTable({ initialPage, tabType, webinarFilter }: 
                           borderRadius: '4px',
                           fontSize: '0.8rem',
                           outline: 'none',
-                          cursor: 'pointer'
+                          cursor: 'pointer',
+                          width: '100%'
+                        }
+                        if (!hasCourseUpsells && primaryQualifies) {
+                          return (
+                            <select
+                              value={lead.accessType || ''}
+                              onChange={(e) => handleAccessDetailsChange(lead.id, 'type', e.target.value)}
+                              style={selectStyle}
+                            >
+                              <option value="" disabled>Select Type...</option>
+                              <option value="Half">Half</option>
+                              <option value="Full">Full</option>
+                              <option value="Pending">Pending</option>
+                            </select>
+                          )
+                        }
+                        return (
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', minWidth: '130px' }}>
+                            {primaryQualifies && (
+                              <div>
+                                <div style={{ fontSize: '0.68rem', color: '#a78bfa', fontWeight: 600, marginBottom: '2px' }}>
+                                  {courseCategory !== '-' ? courseCategory : '1st Course'}
+                                </div>
+                                <select
+                                  value={lead.accessType || ''}
+                                  onChange={(e) => handleAccessDetailsChange(lead.id, 'type', e.target.value)}
+                                  style={selectStyle}
+                                >
+                                  <option value="" disabled>Select Type...</option>
+                                  <option value="Half">Half</option>
+                                  <option value="Full">Full</option>
+                                  <option value="Pending">Pending</option>
+                                </select>
+                              </div>
+                            )}
+                            {qualifiedCourseUpsells.map((cu) => {
+                              const upsellLabel = cu.courseType ? `Course (${cu.courseType === 'VASTU' ? 'Vastu' : 'Astro'})` : 'Upsell Course'
+                              return (
+                                <div key={cu.id}>
+                                  <div style={{ fontSize: '0.68rem', color: '#60a5fa', fontWeight: 600, marginBottom: '2px' }}>
+                                    {upsellLabel}
+                                  </div>
+                                  <select
+                                    value={cu.accessType || ''}
+                                    onChange={(e) => {
+                                      const val = e.target.value
+                                      startTransition(async () => {
+                                        await updateUpsellAccessTypeAction(lead.id, cu.id, val)
+                                      })
+                                    }}
+                                    style={selectStyle}
+                                  >
+                                    <option value="" disabled>Select Type...</option>
+                                    <option value="Half">Half</option>
+                                    <option value="Full">Full</option>
+                                    <option value="Pending">Pending</option>
+                                  </select>
+                                </div>
+                              )
+                            })}
+                          </div>
+                        )
+                      })()}
+                    </td>
+                    <td style={{ minWidth: '220px' }}>
+                      {readOnly ? (
+                        <div style={{ color: lead.accessRemark ? 'var(--text-primary)' : 'var(--text-muted)', fontSize: '0.8rem', whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>
+                          {lead.accessRemark || '-'}
+                        </div>
+                      ) : (
+                        <textarea
+                        key={`${lead.id}-${lead.accessRemark || ''}`}
+                        rows={1}
+                        defaultValue={lead.accessRemark || ''}
+                        placeholder="Add remark (max 20 words)..."
+                        onChange={(e) => {
+                          const words = e.target.value.trim().split(/\s+/).filter(Boolean)
+                          if (words.length > 20) {
+                            const truncated = words.slice(0, 20).join(' ')
+                            e.target.value = truncated
+                          }
+                          e.target.style.height = 'auto'
+                          e.target.style.height = `${e.target.scrollHeight}px`
                         }}
-                      >
-                        <option value="" disabled>Select Type...</option>
-                        <option value="Half">Half</option>
-                        <option value="Full">Full</option>
-                        <option value="Additional Requirement">Additional Requirement</option>
-                      </select>
+                        onFocus={(e) => {
+                          e.target.style.height = 'auto'
+                          e.target.style.height = `${e.target.scrollHeight}px`
+                        }}
+                        onBlur={(e) => {
+                          const nextVal = e.target.value.trim()
+                          if (nextVal !== (lead.accessRemark || '')) {
+                            handleAccessDetailsChange(lead.id, 'remark', nextVal)
+                          }
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' && !e.shiftKey) {
+                            e.preventDefault()
+                            e.currentTarget.blur()
+                          }
+                        }}
+                        style={{
+                          background: 'var(--card-bg)',
+                          border: '1px solid var(--card-border)',
+                          color: 'var(--text-primary)',
+                          padding: '5px 8px',
+                          borderRadius: '4px',
+                          fontSize: '0.8rem',
+                          outline: 'none',
+                          width: '100%',
+                          minWidth: '210px',
+                          resize: 'none',
+                          overflow: 'hidden',
+                          lineHeight: '1.35',
+                          fontFamily: 'inherit'
+                        }}
+                      />
+                      )}
                     </td>
                   </>
-                )}
+                  )
+                })()}
                 {tabType === 'welcome_call' && (
                   <>
                     <td>

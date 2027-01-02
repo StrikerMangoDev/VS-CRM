@@ -121,6 +121,16 @@ export async function getAllHistoryAction() {
 }
 
 
+function shouldResetAccessStatus(
+  existing: { accessStatus: string; accessType: string | null; totalPayment: number },
+  newTotal: number,
+  upsellQualifiedAdded = false
+): boolean {
+  if (existing.accessStatus !== 'Done') return false;
+  if (upsellQualifiedAdded) return true;
+  return newTotal > (existing.totalPayment || 0) && existing.accessType !== 'Full';
+}
+
 function calculateLeadLogStatus(recoveryAssignedAt: Date | null): string {
   if (!recoveryAssignedAt) return "Fresh Log";
   
@@ -793,20 +803,61 @@ export async function updateWhatsAppStatusAction(leadId: string, joined: boolean
   });
 }
 
-export async function updateAccessDetailsAction(leadId: string, accessStatus: string, accessType: string | null) {
+export async function updateAccessDetailsAction(leadId: string, accessStatus: string, accessType: string | null, accessRemark?: string | null) {
   return withLeadTransaction(async () => {
 
   await requireTechnicalLeadAccess(leadId);
 
+  const cleanRemark = accessRemark !== undefined ? (accessRemark ? accessRemark.trim() : null) : undefined;
+  if (cleanRemark && cleanRemark.split(/\s+/).filter(Boolean).length > 20) {
+    throw new Error('Remark cannot exceed 20 words');
+  }
+
   await prisma.lead.update({
     where: { id: leadId },
-    data: { accessStatus, accessType }
+    data: {
+      accessStatus,
+      accessType,
+      ...(cleanRemark !== undefined ? { accessRemark: cleanRemark } : {}),
+    }
   })
   
   revalidatePath('/technical')
   revalidatePath('/')
 
   });
+}
+
+export async function updateUpsellAccessTypeAction(leadId: string, upsellId: string, accessType: string) {
+  return withLeadTransaction(async () => {
+    await requireTechnicalLeadAccess(leadId);
+    await prisma.leadUpsell.update({
+      where: { id: upsellId, leadId },
+      data: { accessType: accessType || null }
+    });
+    revalidatePath('/technical');
+    revalidatePath('/');
+  });
+}
+
+function getWebinarTrack(wId?: string | null, wName?: string | null): 'VASTU' | 'ASTRO' | null {
+  const idUpper = (wId || '').toUpperCase()
+  const nameLower = (wName || '').toLowerCase()
+  if (idUpper.startsWith('VST') || nameLower.includes('vastu')) return 'VASTU'
+  if (idUpper.startsWith('AST') || nameLower.includes('astro')) return 'ASTRO'
+  return null
+}
+
+function isSameWebinarTrack(
+  prev: { webinarId: string | null; webinarName: string | null },
+  currentWebinarId?: string | null,
+  currentWebinarName?: string | null
+) {
+  const currentTrack = getWebinarTrack(currentWebinarId, currentWebinarName)
+  const prevTrack = getWebinarTrack(prev.webinarId, prev.webinarName)
+  if (currentTrack && prevTrack) return currentTrack === prevTrack
+  if (currentTrack || prevTrack) return false
+  return true
 }
 
 export async function createLeadAction(formData: FormData) {
@@ -926,6 +977,7 @@ export async function createLeadAction(formData: FormData) {
             leadStatus: leadInThisWebinar.leadStatus?.startsWith('CLOSED') ? 'Fresh Lead' : leadInThisWebinar.leadStatus,
             partPaymentId: (paymentStatus === 'PART_PAYMENT' && !leadInThisWebinar.partPaymentId) ? await generateNextPartPaymentId() : leadInThisWebinar.partPaymentId,
             fullPaymentId: (paymentStatus === 'FULL_PAYMENT' && !leadInThisWebinar.fullPaymentId) ? await generateNextFullPaymentId() : leadInThisWebinar.fullPaymentId,
+            ...(shouldResetAccessStatus(leadInThisWebinar, currentTotal + totalPayment) ? { accessStatus: 'Pending' } : {}),
             updateStatusDate: totalPayment > 0 ? new Date() : leadInThisWebinar.updateStatusDate
           }
         })
@@ -955,13 +1007,15 @@ export async function createLeadAction(formData: FormData) {
         orderBy: { createdAt: 'desc' }
       })
 
-      if (previousLeads.length > 0) {
-        // Close all earlier leads from previous webinars ("vo phle vali lead close ho jaye gi")
+      const matchingPreviousLeads = previousLeads.filter(l => isSameWebinarTrack(l, webinarId, webinarName))
+
+      if (matchingPreviousLeads.length > 0) {
+        // Close all earlier leads from previous webinars of the same track ("vo phle vali lead close ho jaye gi")
         await prisma.lead.updateMany({
-          where: { id: { in: previousLeads.map(l => l.id) } },
+          where: { id: { in: matchingPreviousLeads.map(l => l.id) } },
           data: { leadStatus: 'CLOSED' }
         })
-        oldLeadDataToCopy = previousLeads[0];
+        oldLeadDataToCopy = matchingPreviousLeads[0];
       }
       // Now proceed to create this lead in THIS webinar ("and es webinar me vo create hogi and usme hi rhye gi")!
     }
@@ -1131,7 +1185,8 @@ export async function updateLeadCompleteAction(
     amount3?: number | null
     discount?: number | null
     courseType?: string | null
-    upsells?: { id?: string; paymentFor: string; courseType?: string | null; amount: number; amount1?: number | null; amount2?: number | null; amount3?: number | null; discount?: number | null; note?: string | null }[]
+    manualAccessType?: string | null
+    upsells?: { id?: string; paymentFor: string; courseType?: string | null; amount: number; amount1?: number | null; amount2?: number | null; amount3?: number | null; discount?: number | null; manualAccessType?: string | null; note?: string | null }[]
     totalPayment?: number
     updaterDepartment: string
     leadStatus?: string
@@ -1215,6 +1270,7 @@ export async function updateLeadCompleteAction(
     resolvedAttribution[slot.byNameKey] = res.byName;
   }
   if (data.courseType && !['ASTRO', 'VASTU'].includes(data.courseType)) throw new Error('Invalid course type');
+  if (data.manualAccessType && !['HALF', 'FULL'].includes(data.manualAccessType)) throw new Error('Invalid manual access type');
   const validPaymentFor = ['COURSE', 'CONSULTANCY', 'MALYAM_PRODUCT', 'VASTU_REPORT'];
   const existingUpsellsById = new Map(existingLead.upsells.map(u => [u.id, u]));
   const normalizedUpsells = data.upsells?.map(u => {
@@ -1230,6 +1286,11 @@ export async function updateLeadCompleteAction(
       const disc = Number(u.discount || 0);
       if ([a1.value, a2.value, a3.value, disc].some(n => n != null && (!Number.isFinite(n) || n < 0))) throw new Error('Invalid upsell amount');
       const totalCourseAmt = Math.round(((a1.value || 0) + (a2.value || 0) + (a3.value || 0)) * 100) / 100;
+      if (u.manualAccessType && !['HALF', 'FULL'].includes(u.manualAccessType)) throw new Error('Invalid upsell manual access type');
+      const upsellFullThreshold = (cType || 'ASTRO') === 'ASTRO' ? 19500 : 15999;
+      if (u.manualAccessType === 'FULL' && totalCourseAmt + disc < upsellFullThreshold) {
+        throw new Error('Amount is not match with full payment');
+      }
       return {
         ...(u.id && prevUpsell ? { id: u.id } : {}),
         leadId,
@@ -1249,6 +1310,10 @@ export async function updateLeadCompleteAction(
         amount3ById: a3.byId,
         amount3ByName: a3.byName,
         discount: disc > 0 ? disc : null,
+        accessType: prevUpsell?.accessType || null,
+        manualAccessType: u.manualAccessType || null,
+        manualAccessSentAt: u.manualAccessType ? ((u.manualAccessType || null) !== (prevUpsell?.manualAccessType || null) ? new Date() : (prevUpsell?.manualAccessSentAt || new Date())) : null,
+        manualAccessByName: u.manualAccessType ? ((u.manualAccessType || null) !== (prevUpsell?.manualAccessType || null) ? actor.name : (prevUpsell?.manualAccessByName || actor.name)) : null,
         note: u.note ? u.note.trim() : null,
         createdBy: prevUpsell?.createdBy || actor.id,
       };
@@ -1275,6 +1340,9 @@ export async function updateLeadCompleteAction(
       amount3ById: null,
       amount3ByName: null,
       discount: null,
+      manualAccessType: null,
+      manualAccessSentAt: null,
+      manualAccessByName: null,
       note: u.note ? u.note.trim() : null,
       createdBy: prevUpsell?.createdBy || actor.id,
     };
@@ -1306,6 +1374,16 @@ export async function updateLeadCompleteAction(
   const newAmount2 = data.amount2 !== undefined ? (Number(data.amount2) || 0) : (existingLead.amount2 || 0);
   const newAmount3 = data.amount3 !== undefined ? (Number(data.amount3) || 0) : (existingLead.amount3 || 0);
   const enteredAmounts = newAmount1 + newAmount2 + newAmount3;
+  const effectiveDiscount = data.discount !== undefined ? (Number(data.discount) || 0) : (existingLead.discount || 0);
+  const resolvedCourseType = data.courseType !== undefined ? data.courseType : existingLead.courseType;
+  const primaryIsAstro = resolvedCourseType === 'ASTRO' || (!resolvedCourseType && !((existingLead.webinarId || '').toUpperCase().startsWith('VST') || (existingLead.webinarName || '').toLowerCase().includes('vastu')));
+  const primaryFullThreshold = primaryIsAstro ? 19500 : 15999;
+  if (data.manualAccessType === 'FULL' && enteredAmounts + effectiveDiscount < primaryFullThreshold) {
+    throw new Error('Amount is not match with full payment');
+  }
+  if (data.manualAccessType !== undefined) {
+    dataToUpdate.manualAccessType = data.manualAccessType || null;
+  }
   const isAmountsEdited = data.amount1 !== undefined || data.amount2 !== undefined || data.amount3 !== undefined;
   const upsellsTotal = normalizedUpsells !== undefined
     ? normalizedUpsells.reduce((sum, u) => sum + u.amount, 0)
@@ -1344,11 +1422,39 @@ export async function updateLeadCompleteAction(
     }
   }
 
-  if (dataToUpdate.totalPayment !== undefined && existingLead.totalPayment !== dataToUpdate.totalPayment) {
+  const manualAccessChanged =
+    (data.manualAccessType !== undefined && (data.manualAccessType || null) !== existingLead.manualAccessType) ||
+    (normalizedUpsells !== undefined && normalizedUpsells.some(u => {
+      const prev = u.id ? existingUpsellsById.get(u.id) : undefined;
+      return (u.manualAccessType || null) !== (prev?.manualAccessType || null);
+    }));
+  if ((dataToUpdate.totalPayment !== undefined && existingLead.totalPayment !== dataToUpdate.totalPayment) || manualAccessChanged) {
     dataToUpdate.updateStatusDate = new Date();
   }
-  
+  if (manualAccessChanged) {
+    const hasPrimaryManual = Boolean(data.manualAccessType !== undefined ? data.manualAccessType : existingLead.manualAccessType);
+    const hasUpsellManual = normalizedUpsells !== undefined
+      ? normalizedUpsells.some(u => Boolean(u.manualAccessType))
+      : existingLead.upsells.some(u => Boolean(u.manualAccessType));
+    dataToUpdate.manualAccessSentAt = (hasPrimaryManual || hasUpsellManual) ? new Date() : null;
+    dataToUpdate.manualAccessByName = (hasPrimaryManual || hasUpsellManual) ? actor.name : null;
+  }
+
+  const prevQualifiedUpsellCount = existingLead.upsells.filter(u =>
+    u.paymentFor === 'COURSE' && Boolean(u.manualAccessType)
+  ).length;
+  const nextQualifiedUpsellCount = normalizedUpsells
+    ? normalizedUpsells.filter(u =>
+        u.paymentFor === 'COURSE' && Boolean(u.manualAccessType)
+      ).length
+    : prevQualifiedUpsellCount;
   const finalTotal = dataToUpdate.totalPayment !== undefined ? (dataToUpdate.totalPayment as number) : existingLead.totalPayment;
+  if (
+    shouldResetAccessStatus(existingLead, finalTotal, nextQualifiedUpsellCount > prevQualifiedUpsellCount) ||
+    (data.manualAccessType && data.manualAccessType !== existingLead.manualAccessType && existingLead.accessStatus === 'Done')
+  ) {
+    dataToUpdate.accessStatus = 'Pending';
+  }
   if (finalTotal + (data.discount !== undefined ? (Number(data.discount) || 0) : (existingLead.discount || 0)) >= 15999) {
     if (!existingLead.frozenLeadStatus) {
       dataToUpdate.frozenLeadStatus = calculateLeadStatus(existingLead.paymentDate, null);
@@ -1374,6 +1480,7 @@ export async function updateLeadCompleteAction(
     amount3: 'Amount 3',
     discount: 'Discount',
     courseType: 'Course Type',
+    manualAccessType: 'Manual Access',
     totalPayment: 'Total Payment',
     leadStatus: 'Lead Status'
   }
@@ -1624,6 +1731,7 @@ export async function bulkUploadChunkAction(rows: Record<string, string>[], defa
                 leadStatus: leadInThisWebinar.leadStatus?.startsWith('CLOSED') ? 'Fresh Lead' : leadInThisWebinar.leadStatus,
                 fullPaymentId: !leadInThisWebinar.fullPaymentId ? await generateNextFullPaymentId() : leadInThisWebinar.fullPaymentId,
                 customData: customDataStr !== "{}" ? customDataStr : leadInThisWebinar.customData,
+                ...(shouldResetAccessStatus(leadInThisWebinar, newTotalPayment) ? { accessStatus: 'Pending' } : {}),
                 updateStatusDate: totalPayment > 0 ? new Date() : leadInThisWebinar.updateStatusDate,
                 frozenLeadStatus: (!leadInThisWebinar.frozenLeadStatus && newTotalPayment >= 15999) ? calculateLeadStatus(parsedPaymentDate || leadInThisWebinar.paymentDate, null) : leadInThisWebinar.frozenLeadStatus,
                 frozenLeadLogStatus: (!leadInThisWebinar.frozenLeadLogStatus && newTotalPayment >= 15999) ? calculateLeadLogStatus(leadInThisWebinar.recoveryAssignedAt) : leadInThisWebinar.frozenLeadLogStatus
@@ -1649,6 +1757,7 @@ export async function bulkUploadChunkAction(rows: Record<string, string>[], defa
                 leadStatus: leadInThisWebinar.leadStatus?.startsWith('CLOSED') ? 'Fresh Lead' : leadInThisWebinar.leadStatus,
                 partPaymentId: !leadInThisWebinar.partPaymentId ? await generateNextPartPaymentId() : leadInThisWebinar.partPaymentId,
                 customData: customDataStr !== "{}" ? customDataStr : leadInThisWebinar.customData,
+                ...(shouldResetAccessStatus(leadInThisWebinar, newTotalPayment) ? { accessStatus: 'Pending' } : {}),
                 updateStatusDate: totalPayment > 0 ? new Date() : leadInThisWebinar.updateStatusDate,
                 frozenLeadStatus: (!leadInThisWebinar.frozenLeadStatus && newTotalPayment >= 15999) ? calculateLeadStatus(parsedPaymentDate || leadInThisWebinar.paymentDate, null) : leadInThisWebinar.frozenLeadStatus,
                 frozenLeadLogStatus: (!leadInThisWebinar.frozenLeadLogStatus && newTotalPayment >= 15999) ? calculateLeadLogStatus(leadInThisWebinar.recoveryAssignedAt) : leadInThisWebinar.frozenLeadLogStatus
@@ -1675,13 +1784,15 @@ export async function bulkUploadChunkAction(rows: Record<string, string>[], defa
             orderBy: { createdAt: 'desc' }
           });
 
-          if (previousLeads.length > 0) {
-            // Close all earlier leads from previous webinars ("vo phle vali lead close ho jaye gi")
+          const matchingPreviousLeads = previousLeads.filter(l => isSameWebinarTrack(l, webinarId, webinarName))
+
+          if (matchingPreviousLeads.length > 0) {
+            // Close all earlier leads from previous webinars of the same track ("vo phle vali lead close ho jaye gi")
             await prisma.lead.updateMany({
-              where: { id: { in: previousLeads.map(l => l.id) } },
+              where: { id: { in: matchingPreviousLeads.map(l => l.id) } },
               data: { leadStatus: 'CLOSED' }
             });
-            oldLeadDataToCopy = previousLeads[0];
+            oldLeadDataToCopy = matchingPreviousLeads[0];
           }
           // Now proceed to create this lead in THIS webinar ("and es webinar me vo create hogi and usme hi rhye gi")!
         }
@@ -1799,4 +1910,111 @@ export async function transferLeadWebinarAction(leadId: string, newWebinarId: st
       return { success: false, error: 'Failed to transfer lead. Please try again.' }
     }
   });
+}
+
+export async function createSalesExecutiveLeadAction(input: {
+  name: string
+  mobileNumber: string
+  email?: string
+  webinarId?: string
+  state?: string
+}) {
+  return withLeadTransaction(async () => {
+    const actor = await requireSales()
+    const name = (input.name || '').trim()
+    const rawMobile = (input.mobileNumber || '').trim()
+    const email = (input.email || '').trim() || null
+    const state = (input.state || '').trim() || null
+
+    if (!name) return { error: 'Lead name is required' }
+    if (!rawMobile) return { error: 'Mobile number is required' }
+
+    const hasLetters = /[a-zA-Z]/.test(rawMobile)
+    const isValidPhone = /^\+?[0-9\s\-]+$/.test(rawMobile)
+    const digits = rawMobile.replace(/\D/g, '')
+    if (hasLetters || !isValidPhone || digits.length < 7) {
+      return { error: 'Invalid Mobile Number: must contain at least 7 digits.' }
+    }
+    const mobileNumber = rawMobile.replace(/[\s\-]/g, '')
+
+    const matchOR: import('@prisma/client').Prisma.LeadWhereInput[] = [
+      { mobileNumber },
+      { email: mobileNumber },
+    ]
+    if (email) {
+      matchOR.push({ email: { equals: email, mode: 'insensitive' } })
+      matchOR.push({ mobileNumber: email })
+    }
+
+    const existing = await prisma.lead.findFirst({
+      where: {
+        AND: [
+          { OR: [{ currentModuleId: null }, { currentModuleId: { not: 'EXTRA_DIALER' } }] },
+          { OR: matchOR }
+        ]
+      },
+      include: {
+        assignments: {
+          include: {
+            user: { select: { name: true, department: true } }
+          }
+        }
+      },
+      orderBy: { createdAt: 'desc' }
+    })
+
+    if (existing) {
+      const assignedNames = existing.assignments
+        .map(a => a.user?.name)
+        .filter((n): n is string => Boolean(n))
+      return {
+        duplicate: true as const,
+        leadUniqueId: existing.uniqueId,
+        webinarId: existing.webinarId || existing.webinarName || '-',
+        assignedTo: assignedNames.length > 0 ? assignedNames.join(', ') : 'Unassigned'
+      }
+    }
+
+    let resolvedWebinarId: string | null = (input.webinarId || '').trim() || null
+    let resolvedWebinarName: string | null = null
+    if (resolvedWebinarId) {
+      const w = await prisma.webinarMaster.findFirst({
+        where: { id: { equals: resolvedWebinarId, mode: 'insensitive' } }
+      })
+      if (!w) return { error: `Webinar ID "${resolvedWebinarId}" does not exist.` }
+      resolvedWebinarId = w.id
+      resolvedWebinarName = w.name
+    }
+
+    const uniqueId = await nextLeadId(resolvedWebinarId, resolvedWebinarName)
+    const createdLead = await prisma.lead.create({
+      data: {
+        uniqueId,
+        name,
+        mobileNumber,
+        email,
+        webinarId: resolvedWebinarId,
+        webinarName: resolvedWebinarName,
+        state,
+        paymentStatus: 'NO_PAYMENT',
+        leadStatus: 'Fresh Lead',
+        callStatus: 'UNTOUCHED',
+        assignments: {
+          create: {
+            userId: actor.id,
+            stage: 'FRESH_LOG'
+          }
+        }
+      },
+      include: {
+        assignments: { include: { user: { select: { id: true, name: true, department: true, subTeam: true, mainDepartment: true } } } },
+        callRecords: { orderBy: { createdAt: 'desc' }, take: 1 },
+        upsells: { orderBy: { createdAt: 'asc' } }
+      }
+    })
+
+    revalidatePath('/sales')
+    revalidatePath('/')
+    return { duplicate: false as const, lead: createdLead }
+  })
 }

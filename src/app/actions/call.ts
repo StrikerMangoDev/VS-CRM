@@ -61,7 +61,7 @@ export async function checkCallStatusAction(refId?: string) {
   } catch { return { active: true, live: false } }
 }
 
-export async function saveCallLogAction(data: { leadId: string; refId: string; duration: number }) {
+export async function saveCallLogAction(data: { leadId: string; refId: string; duration: number; callType?: 'SMARTFLO' | 'WHATSAPP' | 'NORMAL' }) {
   const user = await requireLeadAccess(data.leadId)
   try {
     const existing = await prisma.callRecord.findUnique({ where: { smartfloRefId: data.refId } })
@@ -73,7 +73,8 @@ export async function saveCallLogAction(data: { leadId: string; refId: string; d
       const lead = await prisma.lead.findUniqueOrThrow({ where: { id: data.leadId }, select: { callStatus: true } })
       return { success: true, callRecord: current.call, callStatus: lead.callStatus }
     }
-    const callRecord = await prisma.callRecord.upsert({ where: { smartfloRefId: data.refId }, update: { duration: data.duration, status: 'COMPLETED' }, create: { smartfloRefId: data.refId, leadId: data.leadId, userId: user.id, duration: data.duration, status: 'COMPLETED' } })
+    const callType = data.callType && ['SMARTFLO', 'WHATSAPP', 'NORMAL'].includes(data.callType) ? data.callType : 'SMARTFLO'
+    const callRecord = await prisma.callRecord.upsert({ where: { smartfloRefId: data.refId }, update: { duration: data.duration, status: 'COMPLETED', callType }, create: { smartfloRefId: data.refId, leadId: data.leadId, userId: user.id, duration: data.duration, status: 'COMPLETED', callType } })
     await prisma.lead.update({ where: { id: data.leadId }, data: { callStatus: data.duration > 0 ? 'CALL_CONNECTED' : 'CALL_NOT_CONNECTED' } })
     return { success: true, callRecord, callStatus: data.duration > 0 ? 'CALL_CONNECTED' : 'CALL_NOT_CONNECTED' }
   } catch (error) { return { error: error instanceof Error ? error.message : 'Failed to save call log' } }

@@ -268,6 +268,7 @@ function CallHistoryContent({ initialPage, isAdmin }: { initialPage: CallPage, i
               {isAdmin && (
                 <th style={{ padding: '12px 16px', color: 'var(--text-muted)', fontSize: '0.8rem', fontWeight: 500 }}>CALLER</th>
               )}
+              <th style={{ padding: '12px 16px', color: 'var(--text-muted)', fontSize: '0.8rem', fontWeight: 500 }}>CALL TYPE</th>
               <th style={{ padding: '12px 16px', color: 'var(--text-muted)', fontSize: '0.8rem', fontWeight: 500 }}>STATUS</th>
               <th style={{ padding: '12px 16px', color: 'var(--text-muted)', fontSize: '0.8rem', fontWeight: 500 }}>DURATION</th>
               <th style={{ padding: '12px 16px', color: 'var(--text-muted)', fontSize: '0.8rem', fontWeight: 500 }}>RECORDING</th>
@@ -276,7 +277,7 @@ function CallHistoryContent({ initialPage, isAdmin }: { initialPage: CallPage, i
           <tbody>
             {pageData.total === 0 ? (
               <tr>
-                <td colSpan={7} style={{ padding: '32px', textAlign: 'center', color: 'var(--text-muted)' }}>
+                <td colSpan={isAdmin ? 8 : 7} style={{ padding: '32px', textAlign: 'center', color: 'var(--text-muted)' }}>
                   No call records found.
                 </td>
               </tr>
@@ -306,6 +307,26 @@ function CallHistoryContent({ initialPage, isAdmin }: { initialPage: CallPage, i
                     </td>
                   )}
                   <td style={{ padding: '12px 16px' }}>
+                    {(() => {
+                      const type = call.callType || 'SMARTFLO'
+                      const label = type === 'WHATSAPP' ? 'WhatsApp Call' : type === 'NORMAL' ? 'Normal Call' : 'Smartflo'
+                      const color = type === 'WHATSAPP' ? '#22c55e' : type === 'NORMAL' ? '#60a5fa' : '#a855f7'
+                      return (
+                        <span style={{
+                          color,
+                          background: `${color}20`,
+                          padding: '4px 8px',
+                          borderRadius: '4px',
+                          fontSize: '0.75rem',
+                          fontWeight: 600,
+                          whiteSpace: 'nowrap'
+                        }}>
+                          {label}
+                        </span>
+                      )
+                    })()}
+                  </td>
+                  <td style={{ padding: '12px 16px' }}>
                     <span style={{ 
                       color: getStatusColor(call.status), 
                       background: `${getStatusColor(call.status)}20`,
@@ -323,6 +344,8 @@ function CallHistoryContent({ initialPage, isAdmin }: { initialPage: CallPage, i
                   <td style={{ padding: '12px 16px' }}>
                     {call.recordingUrl ? (
                       <audio controls src={call.recordingUrl} style={{ height: '32px', width: '200px' }} />
+                    ) : (call.callType === 'WHATSAPP' || call.callType === 'NORMAL' || /^(manual_|local_)/.test(call.smartfloRefId)) ? (
+                      <span style={{ color: 'var(--text-muted)', fontSize: '0.8rem' }}>-</span>
                     ) : (
                       <button
                         onClick={() => handleFetchRecording(call.smartfloRefId, call.id)}

@@ -133,6 +133,10 @@ model Lead {
   updateStatusDate  DateTime?
   accessStatus      String   @default("Pending")
   accessType        String?
+  manualAccessType  String?  // "HALF" | "FULL"
+  manualAccessSentAt DateTime?
+  manualAccessByName String?
+  accessRemark      String?
   frozenLeadStatus  String?
   frozenLeadLogStatus String? // "Fresh Log", "New Log", "Old Log"
   recoveryAssignedAt DateTime? // When the lead was assigned to Recovery Team
@@ -184,6 +188,10 @@ model LeadUpsell {
   amount3ById   String?
   amount3ByName String?
   discount    Float?
+  accessType  String?
+  manualAccessType String? // "HALF" | "FULL"
+  manualAccessSentAt DateTime?
+  manualAccessByName String?
   note        String?
   createdBy   String?
   createdAt   DateTime  @default(now())
@@ -236,6 +244,7 @@ model CallRecord {
   leadId       String
   userId       String
   smartfloRefId String  @unique
+  callType     String   @default("SMARTFLO") // "SMARTFLO" | "WHATSAPP" | "NORMAL"
   status       String   @default("COMPLETED")
   duration     Int      @default(0)
   recordingUrl String?

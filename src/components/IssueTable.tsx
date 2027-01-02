@@ -337,10 +337,10 @@ export default function IssueTable({ isTechnicalQueue = false, userRole, userId 
                 <input type="checkbox" onChange={handleSelectAll} checked={paginatedIssues.length > 0 && paginatedIssues.every(i => selectedIssueIds.has(i.id))} style={{ cursor: 'pointer' }} />
               </th>
               <th>Issue ID</th>
-              <th>Name</th>
+              <th>Name &amp; Email</th>
               <th>Mobile</th>
-              <th>Email</th>
               <th>Issue Type</th>
+              <th>Raised By</th>
               <th>Issue Status</th>
               <th>Queue Status</th>
               <th>Lead Owner (Tech)</th>
@@ -356,7 +356,14 @@ export default function IssueTable({ isTechnicalQueue = false, userRole, userId 
                   <input type="checkbox" checked={selectedIssueIds.has(issue.id)} onChange={() => handleSelectIssue(issue.id)} style={{ cursor: 'pointer' }} />
                 </td>
                 <td style={{ color: '#3b82f6', fontWeight: 600 }}>{issue.issueId}</td>
-                <td style={{ color: 'var(--text-primary)', whiteSpace: 'nowrap', maxWidth: '140px', overflow: 'hidden', textOverflow: 'ellipsis' }} title={issue.name}>{issue.name}</td>
+                <td style={{ maxWidth: '200px' }} title={`${issue.name}${issue.emailId ? ` (${issue.emailId})` : ''}`}>
+                  <div style={{ color: 'var(--text-primary)', fontWeight: 500, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                    {issue.name}
+                  </div>
+                  <div style={{ color: 'var(--text-muted)', fontSize: '0.75rem', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                    {issue.emailId || '-'}
+                  </div>
+                </td>
                 <td>
                   <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                     <span>{issue.mobileNumber}</span>
@@ -406,8 +413,17 @@ export default function IssueTable({ isTechnicalQueue = false, userRole, userId 
                     </button>
                   </div>
                 </td>
-                <td>{issue.emailId || '-'}</td>
                 <td><span className="badge" style={{ background: 'rgba(59,130,246,0.1)', color: 'var(--primary)' }}>{issue.issueType.value}</span></td>
+                <td style={{ whiteSpace: 'nowrap' }}>
+                  <div style={{ color: 'var(--text-primary)', fontWeight: 500, fontSize: '0.85rem' }}>
+                    {issue.creator?.name || '-'}
+                  </div>
+                  {issue.creator?.department && (
+                    <div style={{ color: 'var(--text-muted)', fontSize: '0.72rem' }}>
+                      {issue.creator.department.replace(/_/g, ' ')}
+                    </div>
+                  )}
+                </td>
                 <td>
                   {issue.issueStatus ? (
                     <span className="badge" style={{ background: 'rgba(234,179,8,0.1)', color: '#fde047' }}>{issue.issueStatus.value}</span>
@@ -455,7 +471,7 @@ export default function IssueTable({ isTechnicalQueue = false, userRole, userId 
             ))}
             {issues.length === 0 && (
               <tr>
-                <td colSpan={10} style={{ textAlign: 'center', padding: '24px', color: 'var(--text-muted)' }}>No issues found</td>
+                <td colSpan={isTechnicalQueue ? 12 : 11} style={{ textAlign: 'center', padding: '24px', color: 'var(--text-muted)' }}>No issues found</td>
               </tr>
             )}
           </tbody>

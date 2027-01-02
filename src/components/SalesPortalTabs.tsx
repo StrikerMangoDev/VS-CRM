@@ -40,7 +40,7 @@ export default function SalesPortalTabs({
   const [activeTab, setActiveTab] = useState<'webinars' | 'table' | 'issues' | 'dashboard'>(isClosed ? 'table' : 'webinars')
   const [activeWebinarFilter, setActiveWebinarFilter] = useState<string | null>(null)
   const [startCallingRequest,setStartCallingRequest]=useState(0)
-  const [technicalTab, setTechnicalTab] = useState<'daily_paid' | 'welcome_call' | 'access'>('daily_paid')
+  const [technicalTab, setTechnicalTab] = useState<'daily_paid' | 'welcome_call'>('daily_paid')
 
   const allWebinars = webinarStats.map(stat=>stat.webinar)
 
@@ -252,18 +252,6 @@ export default function SalesPortalTabs({
                 }}
               >
                 Welcome Calls
-              </button>
-              <button 
-                onClick={() => setTechnicalTab('access')} 
-                style={{ 
-                  padding: '8px 16px', background: 'transparent', cursor: 'pointer',
-                  color: technicalTab === 'access' ? '#3b82f6' : 'var(--text-muted)', 
-                  border: 'none',
-                  borderBottom: technicalTab === 'access' ? '2px solid #3b82f6' : '2px solid transparent',
-                  fontWeight: technicalTab === 'access' ? 600 : 400,
-                }}
-              >
-                Access Sheet
               </button>
             </div>
           )}
