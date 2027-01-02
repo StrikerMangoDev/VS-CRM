@@ -27,7 +27,8 @@ function CallHistoryContent({ initialPage, isAdmin }: { initialPage: CallPage, i
   const [startDate, endDate] = dateRange
 
   const [selectedCaller, setSelectedCaller] = useState<string>('ALL')
-  const [pageData,sentinel]=useInfinitePage(initialPage,{mode:'HISTORY' as const,search:searchTerm,caller:selectedCaller,...dateBounds('custom',startDate,endDate||startDate),size:50},getCallPage)
+  const [selectedCallType, setSelectedCallType] = useState<string>('ALL')
+  const [pageData,sentinel]=useInfinitePage(initialPage,{mode:'HISTORY' as const,search:searchTerm,caller:selectedCaller,callType:selectedCallType,...dateBounds('custom',startDate,endDate||startDate),size:50},getCallPage)
   const [calls,setCalls]=useEditableRows(pageData.rows)
   useCallRecordings(calls, call => setCalls(rows => rows.map(row => row.id === call.id ? { ...row, ...call } : row)))
   const [fetchingId, setFetchingId] = useState<string | null>(null)
@@ -60,10 +61,11 @@ function CallHistoryContent({ initialPage, isAdmin }: { initialPage: CallPage, i
     setDateRange([null, null])
     setSearchTerm('')
     setSelectedCaller('ALL')
+    setSelectedCallType('ALL')
     router.push('?')
   }
 
-  const hasActiveFilters = startDate || endDate || searchTerm || selectedCaller !== 'ALL'
+  const hasActiveFilters = startDate || endDate || searchTerm || selectedCaller !== 'ALL' || selectedCallType !== 'ALL'
 
   const handleFetchRecording = async (refId: string, id: string) => {
     if (!refId) {
@@ -224,6 +226,26 @@ function CallHistoryContent({ initialPage, isAdmin }: { initialPage: CallPage, i
               <ChevronDown size={14} style={{ position: 'absolute', right: '12px', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)', pointerEvents: 'none' }} />
             </div>
           )}
+
+          <div style={{ position: 'relative', width: '175px' }}>
+            <Phone size={15} style={{ position: 'absolute', left: '12px', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)' }} />
+            <select
+              value={selectedCallType}
+              onChange={e => setSelectedCallType(e.target.value)}
+              style={{
+                width: '100%', padding: '8px 34px', borderRadius: '8px',
+                border: '1px solid var(--card-border)', background: 'rgba(0,0,0,0.2)',
+                color: 'var(--text-primary)', outline: 'none', fontSize: '0.9rem',
+                appearance: 'none', WebkitAppearance: 'none'
+              }}
+            >
+              <option value="ALL">All Call Types</option>
+              <option value="SMARTFLO">Smartflo</option>
+              <option value="WHATSAPP">WhatsApp Call</option>
+              <option value="NORMAL">Normal Call</option>
+            </select>
+            <ChevronDown size={14} style={{ position: 'absolute', right: '12px', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)', pointerEvents: 'none' }} />
+          </div>
 
           <div style={{ position: 'relative', width: '300px', flexGrow: 1, maxWidth: '400px' }}>
             <Search size={16} style={{ position: 'absolute', left: '12px', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)' }} />

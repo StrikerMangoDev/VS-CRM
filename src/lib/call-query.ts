@@ -3,7 +3,7 @@ import { prisma } from './prisma'
 import { requireSales,requireUser } from './auth'
 import { leadInclude } from './lead-query'
 import { refreshPendingCalls } from './smartflo'
-export type CallQuery = {mode:'DIALER'|'HISTORY';page?:number;size?:number;search?:string;status?:string;leadStatus?:string;follow?:string;lastCall?:string;today?:string;start?:string;end?:string;caller?:string}
+export type CallQuery = {mode:'DIALER'|'HISTORY';page?:number;size?:number;search?:string;status?:string;leadStatus?:string;follow?:string;lastCall?:string;today?:string;start?:string;end?:string;caller?:string;callType?:string}
 const include={lead:true,user:{select:{id:true,name:true}}} satisfies Prisma.CallRecordInclude
 export type CallRow=Prisma.CallRecordGetPayload<{include:typeof include}>
 export type CallPage={rows:CallRow[];page:number;size:number;total:number;duration:number;callers:string[];revision:string}
@@ -29,6 +29,7 @@ async function filters(q:CallQuery){
     if(q.start||q.end){if([q.start,q.end].some(d=>d&&!Number.isFinite(Date.parse(d))))throw new Error('Invalid date');where.createdAt={...(q.start?{gte:new Date(q.start)}:{}),...(q.end?{lte:new Date(q.end)}:{})}}
     if(q.search)where.OR=[{lead:{mobileNumber:{contains:q.search}}},{lead:{name:{contains:q.search,mode:'insensitive'}}},{lead:{uniqueId:{contains:q.search,mode:'insensitive'}}},...(['ADMIN','MANAGER'].includes(user.role)?[{user:{name:{contains:q.search,mode:'insensitive' as const}}}]:[])]
     if(q.caller&&q.caller!=='ALL')where.user={name:q.caller}
+    if(q.callType&&q.callType!=='ALL')where.callType=q.callType
   }else throw new Error('Invalid call queue')
   return where
 }
