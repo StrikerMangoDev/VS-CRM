@@ -1378,7 +1378,14 @@ export async function updateLeadCompleteAction(
   const resolvedCourseType = data.courseType !== undefined ? data.courseType : existingLead.courseType;
   const primaryIsAstro = resolvedCourseType === 'ASTRO' || (!resolvedCourseType && !((existingLead.webinarId || '').toUpperCase().startsWith('VST') || (existingLead.webinarName || '').toLowerCase().includes('vastu')));
   const primaryFullThreshold = primaryIsAstro ? 19500 : 15999;
-  if (data.manualAccessType === 'FULL' && enteredAmounts + effectiveDiscount < primaryFullThreshold) {
+  const upsellsTotalForCheck = normalizedUpsells !== undefined
+    ? normalizedUpsells.reduce((sum, u) => sum + u.amount, 0)
+    : existingLead.upsells.reduce((sum, u) => sum + (u.amount || 0), 0);
+  const currentOtherDept = data.updaterDepartment === 'RECOVERY'
+    ? (existingLead.salesAmount || 0)
+    : (data.updaterDepartment === 'SALES' ? (existingLead.recoveryAmount || 0) : 0);
+  const primaryCourseTotal = (existingLead.partPaymentAmount || 0) + (existingLead.fullPaymentAmount || 0) + currentOtherDept + enteredAmounts;
+  if (data.manualAccessType === 'FULL' && primaryCourseTotal + effectiveDiscount < primaryFullThreshold && (existingLead.totalPayment - upsellsTotalForCheck) + effectiveDiscount < primaryFullThreshold) {
     throw new Error('Amount is not match with full payment');
   }
   if (data.manualAccessType !== undefined) {

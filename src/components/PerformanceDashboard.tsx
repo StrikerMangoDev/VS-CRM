@@ -8,7 +8,7 @@ PieChart,Pie,Cell,BarChart,Bar,Legend
 } from 'recharts'
 import {
 Calendar,ChevronDown,RefreshCw,Target,TrendingUp,Users,DollarSign,Trophy,Phone,MessageSquare,CheckCircle2,AlertCircle,ShieldAlert,CheckSquare,Building2,User,FileText,Laptop,MoreVertical,
-IndianRupee,Rocket,AlarmClock,ShieldCheck,PhoneCall,PhoneMissed,MonitorOff,UserRound,Flame,Award,Inbox,AlertTriangle,UserPlus,UserMinus
+IndianRupee,Rocket,AlarmClock,ShieldCheck,PhoneCall,PhoneMissed,MonitorOff,UserRound,Flame,Award,Inbox,AlertTriangle,UserPlus,UserMinus,Clock
 } from 'lucide-react'
 import DatePicker from 'react-datepicker'
 import 'react-datepicker/dist/react-datepicker.css'
@@ -21,6 +21,16 @@ const COLORS = {
   danger: '#ef4444', // red
   pink: '#ec4899', // pink
 }
+
+const formatCallDuration = (seconds: number) => {
+  const total = Math.max(0, Math.round(seconds || 0));
+  const hrs = Math.floor(total / 3600);
+  const mins = Math.floor((total % 3600) / 60);
+  const secs = total % 60;
+  if (hrs > 0) return `${hrs}h ${mins}m ${secs}s`;
+  if (mins > 0) return `${mins}m ${secs}s`;
+  return `${secs}s`;
+};
 
 const formatCurrency = (val: number) => {
   if (val >= 10000000) return `₹ ${(val/10000000).toFixed(2)} Cr`;
@@ -238,12 +248,14 @@ export default function PerformanceDashboard({
   
   let connectedCalls = 0;
   let notConnected = 0;
+  let totalCallDuration = 0;
 
   initialLeads.forEach((l) => {
     if (l.callRecords && l.callRecords.length > 0) {
       l.callRecords.forEach((r) => {
         if (user.role === 'EXEC' && r.user?.id && r.user.id !== user.id) return;
         if (!isLeadInDateRange(l, r.createdAt, false)) return;
+        totalCallDuration += Number(r.duration || 0);
         if (typeof r.connectedCount === 'number' && typeof r.notConnectedCount === 'number') {
           connectedCalls += r.connectedCount;
           notConnected += r.notConnectedCount;
@@ -326,8 +338,7 @@ export default function PerformanceDashboard({
   const totalRecoveryRevenue = useMemo(() => {
     return initialLeads.reduce((sum: number, l) => {
       if (!isLeadInDateRange(l, l.paymentDate || l.updateStatusDate || l.updatedAt || l.createdAt)) return sum;
-      const isRecovery = l.assignments?.[0]?.user?.department === 'RECOVERY';
-      return sum + (l.recoveryAmount || (isRecovery ? (l.totalPayment || 0) : 0));
+      return sum + (l.recoveryAmount || 0);
     }, 0);
   }, [initialLeads, isLeadInDateRange]);
 
@@ -509,8 +520,9 @@ export default function PerformanceDashboard({
           map[exec.id].revenue += rev;
           map[exec.id].upsellRevenue += upsellRev;
           map[exec.id].courseRevenue += Math.max(0, rev - upsellRev);
+        } else {
+          map[exec.id].recovery += (l.recoveryAmount || 0);
         }
-        map[exec.id].recovery += (l.recoveryAmount || (exec.department === 'RECOVERY' ? (l.totalPayment || 0) : 0));
       }
     });
     
@@ -743,9 +755,11 @@ export default function PerformanceDashboard({
           <MetricCard title="Total Leads" value={totalLeads} icon={UserRound} color={COLORS.primary} />
           <MetricCard title="Part Payment" value={formatCurrency(totalPartPayment)} icon={IndianRupee} color={COLORS.warning} />
           <MetricCard title="Recovered Amount" value={formatCurrency(totalRecoveryRevenue)} icon={ShieldCheck} color={COLORS.secondary} />
+          <MetricCard title="Upsell Revenue" value={formatCurrency(totalUpsellRevenue)} icon={TrendingUp} color={COLORS.success} />
           <MetricCard title="Total Calls" value={totalCalls} icon={Phone} color={COLORS.primary} />
           <MetricCard title="Connected Calls" value={connectedCalls} icon={PhoneCall} color={COLORS.success} />
           <MetricCard title="Not Connected" value={notConnected} icon={PhoneMissed} color={COLORS.danger} />
+          <MetricCard title="Call Duration" value={formatCallDuration(totalCallDuration)} icon={Clock} color={COLORS.secondary} />
           <MetricCard title="Recovery Rate" value={`${recoveryRate}%`} icon={TrendingUp} color={COLORS.success} />
           <MetricCard title="Untouched Leads" value={untouchedLeads} icon={Inbox} color={COLORS.primary} />
           <MetricCard title="Follow-ups Due" value={followUpsDue} icon={AlarmClock} color={COLORS.warning} />
@@ -764,6 +778,7 @@ export default function PerformanceDashboard({
           <MetricCard title="Total Calls" value={totalCalls} icon={Phone} color={COLORS.primary} />
           <MetricCard title="Connected Calls" value={connectedCalls} icon={PhoneCall} color={COLORS.success} />
           <MetricCard title="Not Connected" value={notConnected} icon={PhoneMissed} color={COLORS.danger} />
+          <MetricCard title="Call Duration" value={formatCallDuration(totalCallDuration)} icon={Clock} color={COLORS.secondary} />
           <MetricCard title="Untouched Leads" value={untouchedLeads} icon={Inbox} color={COLORS.primary} />
           <MetricCard title="Conversion Rate" value={`${salesConversionRate}%`} icon={Rocket} color={COLORS.primary} />
           <MetricCard title="Follow-ups Due" value={followUpsDue} icon={AlarmClock} color={COLORS.warning} />
@@ -784,6 +799,7 @@ export default function PerformanceDashboard({
           <MetricCard title="Total Calls" value={totalCalls} icon={Phone} color={COLORS.primary} />
           <MetricCard title="Connected Calls" value={connectedCalls} icon={PhoneCall} color={COLORS.success} />
           <MetricCard title="Not Connected" value={notConnected} icon={PhoneMissed} color={COLORS.danger} />
+          <MetricCard title="Call Duration" value={formatCallDuration(totalCallDuration)} icon={Clock} color={COLORS.secondary} />
           <MetricCard title="Untouched Leads" value={untouchedLeads} icon={Inbox} color={COLORS.primary} />
           <MetricCard title="Follow-ups Due" value={followUpsDue} icon={AlarmClock} color={COLORS.warning} />
         </div>
@@ -854,6 +870,12 @@ export default function PerformanceDashboard({
                       <div className="perf-tp-stat-label">Recovered</div>
                       <div className="perf-tp-stat-dots"></div>
                       <div className="perf-tp-stat-value">{formatCurrency(totalRecovery)}</div>
+                    </div>
+                    <div className="perf-tp-stat-row">
+                      <div className="perf-tp-stat-icon green"><TrendingUp /></div>
+                      <div className="perf-tp-stat-label">Upsell</div>
+                      <div className="perf-tp-stat-dots"></div>
+                      <div className="perf-tp-stat-value">{formatCurrency(totalUpsellRevenue)}</div>
                     </div>
                     <div className="perf-tp-stat-row">
                       <div className="perf-tp-stat-icon blue"><TrendingUp /></div>

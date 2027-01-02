@@ -513,8 +513,19 @@ function AdCreativeSheetTable({
     }
   };
 
-  // Export CSV
-  const handleExportCSV = () => {
+  // Export CSV (exports only selected rows if any are selected, and marks exported rows as utilized)
+  const handleExportCSV = async () => {
+    const rowsToExport = selectedRecords.size > 0
+      ? records.filter(r => selectedRecords.has(r.id))
+      : filteredRecords;
+
+    if (rowsToExport.length === 0) {
+      showToast('❌ No records to export.');
+      return;
+    }
+
+    const today = new Date().toISOString().split('T')[0];
+
     const headers = [
       'ID',
       'Video Name',
@@ -529,7 +540,7 @@ function AdCreativeSheetTable({
       'Utilize Date'
     ];
 
-    const rows = filteredRecords.map(r => [
+    const rows = rowsToExport.map(r => [
       r.creativeId || '-',
       r.videoName || '',
       r.forTarget || '',
@@ -539,8 +550,8 @@ function AdCreativeSheetTable({
       r.completedDate || '',
       r.remark || '',
       r.approval || '',
-      r.useStatus || '',
-      r.utilizeDate || ''
+      'utilize',
+      r.utilizeDate || today
     ]);
 
     const csvContent = [headers, ...rows]
@@ -551,9 +562,37 @@ function AdCreativeSheetTable({
     const url = window.URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `Ad_Creative_Sheet_${new Date().toISOString().split('T')[0]}.csv`;
+    a.download = `Ad_Creative_Sheet_${today}.csv`;
     a.click();
     window.URL.revokeObjectURL(url);
+
+    const toMark = rowsToExport.filter(r => (r.useStatus || '').toLowerCase() !== 'utilize');
+    if (toMark.length > 0) {
+      try {
+        const results = await Promise.all(
+          toMark.map(r => updateAdCreativeRecordAction(r.id, { useStatus: 'utilize', utilizeDate: r.utilizeDate || today }))
+        );
+        const updatedIds = new Set<string>();
+        toMark.forEach((r, idx) => {
+          const res = results[idx];
+          if (res && !('error' in res && res.error)) {
+            updatedIds.add(r.id);
+          }
+        });
+        if (updatedIds.size > 0) {
+          setRecords(prev => prev.map(r =>
+            updatedIds.has(r.id) ? { ...r, useStatus: 'utilize', utilizeDate: r.utilizeDate || today } : r
+          ));
+        }
+        setSelectedRecords(new Set());
+        showToast(`✅ Exported ${rowsToExport.length} record(s) & marked ${updatedIds.size} as utilized!`);
+      } catch (err) {
+        showToast(`❌ Exported CSV, but failed to mark utilized: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    } else {
+      setSelectedRecords(new Set());
+      showToast(`✅ Exported ${rowsToExport.length} record(s)!`);
+    }
   };
 
   const getStatusBadgeStyle = (status: string) => {

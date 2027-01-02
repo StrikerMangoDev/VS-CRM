@@ -832,6 +832,7 @@ export default function SalesTable({ initialPage, webinarFilter, isAdmin = false
             <th style={{ padding: '6px 12px', color: 'var(--text-muted)', fontWeight: 500, fontSize: '13px', textAlign: 'left', whiteSpace: 'nowrap', width: '140px' }}>LAST CALL</th>
             <th style={{ padding: '6px 12px', color: 'var(--text-muted)', fontWeight: 500, fontSize: '13px', textAlign: 'left', whiteSpace: 'nowrap', width: '135px' }}>NEXT FOLLOW UP</th>
             <th style={{ padding: '6px 12px', color: 'var(--text-muted)', fontWeight: 500, fontSize: '13px', textAlign: 'left', whiteSpace: 'nowrap', width: '150px' }}>COURSE AMOUNT</th>
+            <th style={{ padding: '6px 12px', color: 'var(--text-muted)', fontWeight: 500, fontSize: '13px', textAlign: 'left', whiteSpace: 'nowrap', width: '155px' }}>REMAINING AMOUNT</th>
             <th style={{ padding: '6px 12px', color: 'var(--text-muted)', fontWeight: 500, fontSize: '13px', textAlign: 'left', whiteSpace: 'nowrap', width: '150px' }}>UPSELL AMOUNT</th>
             <th style={{ padding: '6px 12px', color: 'var(--text-muted)', fontWeight: 500, fontSize: '13px', textAlign: 'left', whiteSpace: 'nowrap', width: '185px' }}>UPSELL CATEGORY</th>
             <th style={{ padding: '6px 12px', color: 'var(--text-muted)', fontWeight: 500, fontSize: '13px', textAlign: 'left', whiteSpace: 'nowrap', width: '145px' }}>TOTAL AMOUNT</th>
@@ -1760,7 +1761,13 @@ function SalesLeadRow({
     ? visibleAssignments.map((a) => a.user?.name).join(', ')
     : 'Unassigned';
 
-  const total = (Number(lead.amount1) || 0) + (Number(lead.amount2) || 0) + (Number(lead.amount3) || 0)
+  const total = (Number(lead.partPaymentAmount) || 0) + (Number(lead.fullPaymentAmount) || 0) + (Number(lead.amount1) || 0) + (Number(lead.amount2) || 0) + (Number(lead.amount3) || 0)
+  const wIdUpper = (lead.webinarId || '').toUpperCase()
+  const wNameLower = (lead.webinarName || '').toLowerCase()
+  const isAstroWebinar = wIdUpper.startsWith('AST') || wNameLower.includes('astro')
+  const isVastuWebinar = wIdUpper.startsWith('VST') || wNameLower.includes('vastu')
+  const courseTargetPrice = isAstroWebinar ? 19500 : (isVastuWebinar ? 15999 : (lead.courseType === 'ASTRO' ? 19500 : 15999))
+  const remainingAmount = Math.max(0, courseTargetPrice - total - (Number(lead.discount) || 0))
   const upsellsList = lead.upsells || []
   const upsellAmount = upsellsList.reduce((sum, u) => sum + (Number(u.amount) || 0), 0)
   const formatUpsellCategory = (u: { paymentFor: string; courseType?: string | null }) => {
@@ -1865,6 +1872,10 @@ function SalesLeadRow({
 
       <td style={{ color: 'var(--success)', fontWeight: 600, padding: '0 12px', verticalAlign: 'middle', fontSize: '14px' }}>
         ₹{total.toLocaleString()}
+      </td>
+
+      <td style={{ color: remainingAmount > 0 ? '#f59e0b' : 'var(--success)', fontWeight: 600, padding: '0 12px', verticalAlign: 'middle', fontSize: '14px' }}>
+        ₹{remainingAmount.toLocaleString()}
       </td>
 
       <td style={{ color: upsellAmount > 0 ? '#60a5fa' : 'var(--text-muted)', fontWeight: upsellAmount > 0 ? 600 : 400, padding: '0 12px', verticalAlign: 'middle', fontSize: '14px' }}>

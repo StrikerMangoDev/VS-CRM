@@ -204,7 +204,10 @@ export default function EditLeadModal({
     u.paymentFor === 'COURSE'
       ? (Number(u.amount1) || 0) + (Number(u.amount2) || 0) + (Number(u.amount3) || 0)
       : (Number(u.amount) || 0)
-  const courseSubtotal = (Number(formData.amount1) || 0) + (Number(formData.amount2) || 0) + (Number(formData.amount3) || 0)
+  const partPaymentBase = Number(lead.partPaymentAmount) || 0
+  const fullPaymentBase = Number(lead.fullPaymentAmount) || 0
+  const prevOtherDeptAmount = updaterDepartment === 'RECOVERY' ? (Number(lead.salesAmount) || 0) : (updaterDepartment === 'SALES' ? (Number(lead.recoveryAmount) || 0) : 0)
+  const courseSubtotal = partPaymentBase + fullPaymentBase + prevOtherDeptAmount + (Number(formData.amount1) || 0) + (Number(formData.amount2) || 0) + (Number(formData.amount3) || 0)
   const upsellSubtotal = upsells.reduce((sum, u) => sum + getUpsellAmount(u), 0)
   const totalAmount = courseSubtotal + upsellSubtotal
 
@@ -684,9 +687,37 @@ export default function EditLeadModal({
                 marginBottom: '12px'
               }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px', flexWrap: 'wrap', gap: '8px' }}>
-                  <span style={{ fontSize: '0.75rem', fontWeight: 700, color: '#60a5fa', letterSpacing: '0.04em', textTransform: 'uppercase' }}>
-                    1st Priority: Course
-                  </span>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+                    <span style={{ fontSize: '0.75rem', fontWeight: 700, color: '#60a5fa', letterSpacing: '0.04em', textTransform: 'uppercase' }}>
+                      1st Priority: Course
+                    </span>
+                    {partPaymentBase > 0 && (
+                      <span style={{
+                        fontSize: '0.72rem',
+                        fontWeight: 600,
+                        color: '#fbbf24',
+                        background: 'rgba(245, 158, 11, 0.14)',
+                        border: '1px solid rgba(245, 158, 11, 0.35)',
+                        padding: '2px 8px',
+                        borderRadius: '6px'
+                      }}>
+                        Part Payment: ₹{partPaymentBase.toLocaleString('en-IN')}
+                      </span>
+                    )}
+                    {prevOtherDeptAmount > 0 && (
+                      <span style={{
+                        fontSize: '0.72rem',
+                        fontWeight: 600,
+                        color: '#34d399',
+                        background: 'rgba(16, 185, 129, 0.14)',
+                        border: '1px solid rgba(16, 185, 129, 0.35)',
+                        padding: '2px 8px',
+                        borderRadius: '6px'
+                      }}>
+                        {updaterDepartment === 'RECOVERY' ? 'Sales Paid' : 'Recovery Paid'}: ₹{prevOtherDeptAmount.toLocaleString('en-IN')}
+                      </span>
+                    )}
+                  </div>
                   <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
                     <label style={{ ...labelStyle, marginBottom: 0 }}>Course Type</label>
                     <select
