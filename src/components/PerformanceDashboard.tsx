@@ -233,16 +233,16 @@ export default function PerformanceDashboard({
   
   const convertedLeads = initialLeads.filter((l) => {
     if (!isLeadConverted(l)) return false;
-    return isLeadInDateRange(l, l.paymentDate || l.updateStatusDate || l.updatedAt || l.createdAt);
+    return isLeadInDateRange(l, l.updateStatusDate || l.paymentDate || l.updatedAt || l.createdAt);
   }).length;
   
   const totalRevenue = initialLeads.reduce((sum: number, l) => {
-    if (!isLeadInDateRange(l, l.paymentDate || l.updateStatusDate || l.updatedAt || l.createdAt, user.role !== 'EXEC')) return sum;
+    if (!isLeadInDateRange(l, l.updateStatusDate || l.paymentDate || l.updatedAt || l.createdAt, user.role !== 'EXEC')) return sum;
     return sum + (user.role === 'EXEC' ? getLeadRevenueForUser(l, user.id) : getLeadTotalRevenue(l));
   }, 0);
   
   const totalRecovery = initialLeads.reduce((sum: number, l) => {
-    if (!isLeadInDateRange(l, l.paymentDate || l.updateStatusDate || l.updatedAt || l.createdAt)) return sum;
+    if (!isLeadInDateRange(l, l.updateStatusDate || l.paymentDate || l.updatedAt || l.createdAt)) return sum;
     return sum + (l.recoveryAmount || 0);
   }, 0);
   
@@ -310,7 +310,7 @@ export default function PerformanceDashboard({
 
   const totalSalesRevenue = useMemo(() => {
     return initialLeads.reduce((sum: number, l) => {
-      if (!isLeadInDateRange(l, l.paymentDate || l.updateStatusDate || l.updatedAt || l.createdAt, user.role !== 'EXEC')) return sum;
+      if (!isLeadInDateRange(l, l.updateStatusDate || l.paymentDate || l.updatedAt || l.createdAt, user.role !== 'EXEC')) return sum;
       if (user.role === 'EXEC') return sum + getLeadRevenueForUser(l, user.id);
       const isRecovery = l.assignments?.[0]?.user?.department === 'RECOVERY';
       if (isRecovery) return sum;
@@ -320,14 +320,14 @@ export default function PerformanceDashboard({
 
   const totalUpsellRevenue = useMemo(() => {
     return initialLeads.reduce((sum: number, l) => {
-      if (!isLeadInDateRange(l, l.paymentDate || l.updateStatusDate || l.updatedAt || l.createdAt, user.role !== 'EXEC')) return sum;
+      if (!isLeadInDateRange(l, l.updateStatusDate || l.paymentDate || l.updatedAt || l.createdAt, user.role !== 'EXEC')) return sum;
       return sum + (user.role === 'EXEC' ? getLeadUpsellRevenueForUser(l, user.id) : getLeadUpsellRevenue(l));
     }, 0);
   }, [initialLeads, isLeadInDateRange, user.role, user.id]);
 
   const totalCourseRevenue = useMemo(() => {
     return initialLeads.reduce((sum: number, l) => {
-      if (!isLeadInDateRange(l, l.paymentDate || l.updateStatusDate || l.updatedAt || l.createdAt, user.role !== 'EXEC')) return sum;
+      if (!isLeadInDateRange(l, l.updateStatusDate || l.paymentDate || l.updatedAt || l.createdAt, user.role !== 'EXEC')) return sum;
       if (user.role === 'EXEC') {
         return sum + Math.max(0, getLeadRevenueForUser(l, user.id) - getLeadUpsellRevenueForUser(l, user.id));
       }
@@ -337,7 +337,7 @@ export default function PerformanceDashboard({
 
   const totalRecoveryRevenue = useMemo(() => {
     return initialLeads.reduce((sum: number, l) => {
-      if (!isLeadInDateRange(l, l.paymentDate || l.updateStatusDate || l.updatedAt || l.createdAt)) return sum;
+      if (!isLeadInDateRange(l, l.updateStatusDate || l.paymentDate || l.updatedAt || l.createdAt)) return sum;
       return sum + (l.recoveryAmount || 0);
     }, 0);
   }, [initialLeads, isLeadInDateRange]);
@@ -352,7 +352,7 @@ export default function PerformanceDashboard({
 
   const salesConvertedLeads = useMemo(() => {
     return initialLeads.filter((l) => {
-      if (!isLeadInDateRange(l, l.paymentDate || l.updateStatusDate || l.updatedAt || l.createdAt)) return false;
+      if (!isLeadInDateRange(l, l.updateStatusDate || l.paymentDate || l.updatedAt || l.createdAt)) return false;
       return (l.totalPayment || 0) >= 1000 || (l.salesAmount || 0) >= 1000 || (l.partPaymentAmount || 0) >= 1000 || (l.fullPaymentAmount || 0) >= 1000;
     }).length;
   }, [initialLeads, isLeadInDateRange]);
@@ -459,7 +459,12 @@ export default function PerformanceDashboard({
 
       if (l.callRecords && l.callRecords.length > 0) {
         l.callRecords.forEach((r) => {
-          if (!isLeadInDateRange(l, r.createdAt)) return;
+          if (filterStartDate || filterEndDate) {
+            if (!r.createdAt) return;
+            const rDate = new Date(r.createdAt);
+            if (filterStartDate) { const s = new Date(filterStartDate); s.setHours(0,0,0,0); if (rDate < s) return; }
+            if (filterEndDate) { const e = new Date(filterEndDate); e.setHours(23,59,59,999); if (rDate > e) return; }
+          }
           const caller = r.user || exec;
           if (!caller || !matchesExecFilters(caller)) return;
           ensureExec(caller);
@@ -491,7 +496,7 @@ export default function PerformanceDashboard({
       if (isAssignedInRange) map[exec.id].leads++;
       
       const isActionInRange = (() => {
-        const d = l.paymentDate || l.updateStatusDate || l.updatedAt || l.createdAt;
+        const d = l.updateStatusDate || l.paymentDate || l.updatedAt || l.createdAt;
         if (!filterStartDate && !filterEndDate) return true;
         if (!d) return false;
         const actDate = new Date(d);

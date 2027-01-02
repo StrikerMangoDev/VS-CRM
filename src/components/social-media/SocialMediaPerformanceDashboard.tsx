@@ -36,7 +36,14 @@ CustomDateInput.displayName = 'CustomDateInput';
 function isWithinDateRange(dateValue: string | Date | null | undefined, startDate: Date | null, endDate: Date | null) {
   if (!startDate && !endDate) return true;
   if (!dateValue) return false;
-  const target = new Date(dateValue);
+  let target: Date;
+  if (typeof dateValue === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(dateValue.trim())) {
+    const [y, m, d] = dateValue.trim().split('-').map(Number);
+    target = new Date(y, m - 1, d, 12, 0, 0, 0);
+  } else {
+    target = new Date(dateValue);
+  }
+  if (!Number.isFinite(target.getTime())) return false;
   if (startDate) {
     const start = new Date(startDate);
     start.setHours(0, 0, 0, 0);
@@ -73,8 +80,8 @@ export default function SocialMediaPerformanceDashboard({
   const filteredTasks = useMemo(() => {
     return initialTasks.filter((t) => {
       // Date filter based on assigningDate or createdAt
-      const dateStr = t.assigningDate || (t.createdAt ? new Date(t.createdAt).toISOString().split('T')[0] : null);
-      if (dateStr && !isWithinDateRange(dateStr, filterStartDate, filterEndDate)) return false;
+      const taskDate = t.assigningDate || t.createdAt;
+      if (!isWithinDateRange(taskDate, filterStartDate, filterEndDate)) return false;
       
       // Team filter
       if (filterTeam === 'Graphics Team' && (!t.assignedDepartment || !t.assignedDepartment.toLowerCase().includes('graphic'))) return false;
@@ -98,7 +105,8 @@ export default function SocialMediaPerformanceDashboard({
   // Filter Ad Creatives dynamically
   const filteredAdCreatives = useMemo(() => {
     return initialAdCreatives.filter((ac) => {
-      if (ac.createdAt && !isWithinDateRange(ac.createdAt, filterStartDate, filterEndDate)) return false;
+      const acDate = ac.completedDate || ac.createdAt;
+      if (!isWithinDateRange(acDate, filterStartDate, filterEndDate)) return false;
 
       // Team filter
       if (filterTeam === 'Graphics Team' && ac.mediaType !== 'Graphics') return false;
@@ -127,7 +135,10 @@ export default function SocialMediaPerformanceDashboard({
   const filteredContent = useMemo(() => {
     return initialContent.filter((c) => {
       // Date filter
-      if (!isWithinDateRange(c.createdAt, filterStartDate, filterEndDate)) return false;
+      const contentDate = (filterTeam === 'Posting Team' || user.department === 'Posting Team')
+        ? (c.uploadingDate || c.postOnDate || c.createdAt)
+        : c.createdAt;
+      if (!isWithinDateRange(contentDate, filterStartDate, filterEndDate)) return false;
       
       if (filterChannel !== 'All' && c.channel !== filterChannel) return false;
       if (filterFormat !== 'All' && c.format !== filterFormat) return false;
