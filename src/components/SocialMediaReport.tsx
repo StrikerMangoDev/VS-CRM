@@ -364,14 +364,16 @@ export default function SocialMediaReport({ socialMediaData, taskData, adCreativ
           }
         }
       } else {
-        const execPerson = c.uniqueId?.startsWith('GP-') ? (c.graphicDesigner || c.editor) : (c.editor || c.graphicDesigner);
-        if (execPerson && map[execPerson.id]) {
-          map[execPerson.id].totalContent += 1;
-          if (map[execPerson.id].channelCounts[normChannel] !== undefined) {
-            map[execPerson.id].channelCounts[normChannel] += 1;
+        const isGraphicsRecord = c.uniqueId?.startsWith('GP-') || c.format === 'Graphics Task' || ['Post', 'Carousel', 'Carousels', 'Story', 'Community Post', 'Banners', 'Logo'].includes(c.format || '');
+        const execId = isGraphicsRecord ? (c.graphicDesigner?.id || c.graphicDesignerId || c.editor?.id || c.editorId) : (c.editor?.id || c.editorId || c.graphicDesigner?.id || c.graphicDesignerId);
+        if (execId && map[execId]) {
+          const weight = tab === 'GRAPHICS' ? Math.max(1, parseInt(c.graphicsCount || '0', 10) || 1) : 1;
+          map[execId].totalContent += weight;
+          if (map[execId].channelCounts[normChannel] !== undefined) {
+            map[execId].channelCounts[normChannel] += weight;
           }
-          if (c.approvalStatus === 'Pending') map[execPerson.id].pendingApproval += 1;
-          if (c.approvalStatus === 'Approved') map[execPerson.id].approved += 1;
+          if (c.approvalStatus === 'Pending') map[execId].pendingApproval += 1;
+          if (c.approvalStatus === 'Approved') map[execId].approved += 1;
         }
       }
     });
@@ -399,10 +401,12 @@ export default function SocialMediaReport({ socialMediaData, taskData, adCreativ
     });
 
     tabFilteredTasks.forEach((t) => {
-      if (t.assignedTo && map[t.assignedTo.id]) {
-        map[t.assignedTo.id].totalTasks += 1;
-        if (t.status === 'Completed') map[t.assignedTo.id].completedTasks += 1;
-        if (t.status === 'Pending') map[t.assignedTo.id].pendingTasks += 1;
+      const execId = t.assignedTo?.id || t.assignedToId;
+      if (execId && map[execId]) {
+        const weight = tab === 'GRAPHICS' ? Math.max(1, parseInt(t.graphicsCount || '0', 10) || 1) : 1;
+        map[execId].totalTasks += weight;
+        if (t.status === 'Completed') map[execId].completedTasks += weight;
+        if (t.status === 'Pending') map[execId].pendingTasks += weight;
       }
     });
 
@@ -430,8 +434,15 @@ export default function SocialMediaReport({ socialMediaData, taskData, adCreativ
 
     if (!isPostingTab) {
       tabFilteredAdCreatives.forEach((ac) => {
-        if (ac.editor && map[ac.editor.id]) {
-          map[ac.editor.id].adCreativesCount += 1;
+        const mediaType = ac.mediaType || 'Video';
+        if (tab === 'EDITING' && mediaType !== 'Video') return;
+        if (tab === 'GRAPHICS' && mediaType !== 'Graphics') return;
+        const execId = ac.editor?.id || ac.editorId;
+        if (execId && map[execId]) {
+          map[execId].adCreativesCount += 1;
+        } else if (ac.editorName) {
+          const matched = Object.values(map).find(m => m.name.toLowerCase() === ac.editorName?.toLowerCase());
+          if (matched) matched.adCreativesCount += 1;
         }
       });
     }

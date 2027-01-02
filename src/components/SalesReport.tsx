@@ -60,10 +60,9 @@ export default function SalesReport({ leads, issues = [], executives, teamAttend
   // Filter leads (for SALES and RECOVERY)
   const filteredLeads = useMemo(() => {
     return leads.filter((l) => {
-      const exec = l.assignments?.[0]?.user;
-      if (!exec) return false;
-      if (exec.department !== activeTab) return false;
-      if (filterExecutive && exec.id !== filterExecutive) return false;
+      const hasDeptAssignment = l.assignments?.some(a => a.user?.department === activeTab);
+      if (!hasDeptAssignment) return false;
+      if (filterExecutive && !l.assignments?.some(a => a.user?.id === filterExecutive)) return false;
       if (filterWebinar && l.webinar?.name !== filterWebinar) return false;
       return true;
     });
@@ -178,44 +177,92 @@ export default function SalesReport({ leads, issues = [], executives, teamAttend
         if (l.accessStatus && l.accessStatus !== 'Pending') map[exec.id].accessGiven++;
       });
     } else {
-      filteredLeads.forEach(l => {
-        const exec = l.assignments?.[0]?.user;
-        if (!exec || !map[exec.id]) return;
-        
-        if (isDateInRange(l.createdAt)) {
-          map[exec.id].totalLeads++;
-        }
-        
-        let conn = 0;
-        let notConn = 0;
-        if (l.callRecords) {
-          const dialerCallsToday = l.callRecords.filter((r) => isDateInRange(r.createdAt)).reduce((sum: number, r) => sum + (r.count ?? 1), 0);
-          if (dialerCallsToday > 0) {
-            const manualNotConn = l.auditLogs ? l.auditLogs.filter((a) => a.newValue === 'CALL_NOT_CONNECTED' && isDateInRange(a.createdAt)).reduce((sum: number, a) => sum + (a.count ?? 1), 0) : 0;
-            notConn = Math.min(dialerCallsToday, manualNotConn);
-            conn = dialerCallsToday - notConn;
+      const getSalesExecRevenue = (l: LeadMetrics, execId: string) => {
+        const hasSlotOwner = Boolean(l.amount1ById || l.amount2ById || l.amount3ById);
+        let courseSum = 0;
+        if (hasSlotOwner) {
+          if (l.amount1ById === execId) courseSum += Number(l.amount1) || 0;
+          if (l.amount2ById === execId) courseSum += Number(l.amount2) || 0;
+          if (l.amount3ById === execId) courseSum += Number(l.amount3) || 0;
+        } else {
+          const isAssigned = l.assignments?.some(a => a.user?.id === execId);
+          if (isAssigned) {
+            courseSum += (Number(l.amount1) || 0) + (Number(l.amount2) || 0) + (Number(l.amount3) || 0);
           }
         }
-        map[exec.id].connected += conn;
-        map[exec.id].notConnected += notConn;
-        map[exec.id].totalCalls += (conn + notConn);
-        
+        const upsellsList = l.upsells || [];
+        let upsellSum = 0;
+        for (const u of upsellsList) {
+          const hasUSlot = Boolean(u.amount1ById || u.amount2ById || u.amount3ById);
+          if (hasUSlot) {
+            if (u.amount1ById === execId) upsellSum += Number(u.amount1) || 0;
+            if (u.amount2ById === execId) upsellSum += Number(u.amount2) || 0;
+            if (u.amount3ById === execId) upsellSum += Number(u.amount3) || 0;
+          } else if (u.createdBy === execId) {
+            upsellSum += Number(u.amount) || 0;
+          } else if (!u.createdBy && l.assignments?.some(a => a.user?.id === execId)) {
+            upsellSum += Number(u.amount) || 0;
+          }
+        }
+        return courseSum + upsellSum;
+      };
+
+      // Count calls per executive directly from callRecords (matching PerformanceDashboard)
+      leads.forEach(l => {
+        if (filterWebinar && l.webinar?.name !== filterWebinar) return;
+        if (l.callRecords && l.callRecords.length > 0) {
+          l.callRecords.forEach(r => {
+            if (!isDateInRange(r.createdAt)) return;
+            const callerId = r.user?.id || r.userId;
+            if (!callerId || !map[callerId]) return;
+            if (typeof r.connectedCount === 'number' && typeof r.notConnectedCount === 'number') {
+              map[callerId].connected += r.connectedCount;
+              map[callerId].notConnected += r.notConnectedCount;
+              map[callerId].totalCalls += (r.connectedCount + r.notConnectedCount);
+            } else {
+              const cnt = r.count ?? 1;
+              const status = (l.callStatus || '').toUpperCase();
+              if (status === 'CALL_CONNECTED' || status === 'CONNECTED' || (status.includes('CONNECTED') && !status.includes('NOT'))) {
+                map[callerId].connected += cnt;
+              } else {
+                map[callerId].notConnected += cnt;
+              }
+              map[callerId].totalCalls += cnt;
+            }
+          });
+        }
+      });
+
+      filteredLeads.forEach(l => {
+        const deptAssignees = (l.assignments || []).filter(a => a.user?.department === activeTab);
+        const primaryExec = deptAssignees[0]?.user;
+        if (!primaryExec) return;
+
+        if (isDateInRange(l.createdAt) && map[primaryExec.id]) {
+          map[primaryExec.id].totalLeads++;
+        }
+
         if (isDateInRange(l.updateStatusDate || l.updatedAt || l.createdAt)) {
           if (activeTab === 'RECOVERY') {
-            const recovered = (Number(l.amount1) || 0) + (Number(l.amount2) || 0) + (Number(l.amount3) || 0);
-            if (!l.leadStatus?.startsWith('CLOSED')) {
-              map[exec.id].revenue += recovered;
-            }
-            if (l.paymentStatus === 'FULL_PAYMENT' || recovered > 0) {
-              map[exec.id].fullPayment++;
+            if (map[primaryExec.id]) {
+              const recovered = Number(l.recoveryAmount) || 0;
+              map[primaryExec.id].revenue += recovered;
+              const wId = (l.webinarId || '').toUpperCase();
+              const fullThreshold = (l.courseType === 'ASTRO' || wId.startsWith('AST')) ? 19500 : 15999;
+              if (l.paymentStatus === 'FULL_PAYMENT' || l.leadStatus === 'CLOSED_FULL_PAYMENT' || (l.totalPayment || 0) >= fullThreshold) {
+                map[primaryExec.id].fullPayment++;
+              }
             }
           } else {
-            const totalPayment = l.totalPayment || l.salesAmount || 0;
-            if (!l.leadStatus?.startsWith('CLOSED')) {
-              map[exec.id].revenue += totalPayment;
-            }
-            if (l.paymentStatus === 'FULL_PAYMENT' || totalPayment > 8000 || l.fullPaymentAmount > 0) {
-              map[exec.id].fullPayment++;
+            Object.keys(map).forEach(execId => {
+              map[execId].revenue += getSalesExecRevenue(l, execId);
+            });
+            if (map[primaryExec.id]) {
+              const wId = (l.webinarId || '').toUpperCase();
+              const fullThreshold = (l.courseType === 'ASTRO' || wId.startsWith('AST')) ? 19500 : 15999;
+              if (l.paymentStatus === 'FULL_PAYMENT' || l.leadStatus === 'CLOSED_FULL_PAYMENT' || (l.fullPaymentAmount || 0) > 0 || (l.totalPayment || 0) >= fullThreshold) {
+                map[primaryExec.id].fullPayment++;
+              }
             }
           }
         }
@@ -238,7 +285,7 @@ export default function SalesReport({ leads, issues = [], executives, teamAttend
     });
 
     return data;
-  }, [filteredLeads, filteredIssues, executives, activeTab, filterExecutive, sortField, sortDir,filterStartDate,filterEndDate]);
+  }, [leads, filteredLeads, filteredIssues, executives, activeTab, filterExecutive, filterWebinar, sortField, sortDir, filterStartDate, filterEndDate]);
 
   const totals = useMemo(() => {
     if (activeTab === 'TECHNICAL') {

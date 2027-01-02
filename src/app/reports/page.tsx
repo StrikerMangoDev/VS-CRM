@@ -34,8 +34,7 @@ export default async function SalesReportPage() {
           user: true
         }
       },
-      
-      
+      upsells: true,
       webinar: true
     }
   });

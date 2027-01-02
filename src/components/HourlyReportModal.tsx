@@ -20,7 +20,7 @@ export default function HourlyReportModal({
   const [reportDate, setReportDate] = useState<Date | null>(new Date())
   const [reportUser, setReportUser] = useState<string>(initialUser === 'ALL' ? (uniqueCallers[0] || '') : initialUser)
   const [loading, setLoading] = useState(Boolean(initialUser==='ALL'?uniqueCallers[0]:initialUser))
-  const [data, setData] = useState<Awaited<ReturnType<typeof getHourlyLoginReportAction>>>({ hourlyData: [], loginData: null, userName: '' })
+  const [data, setData] = useState<Awaited<ReturnType<typeof getHourlyLoginReportAction>>>({ hourlyData: [], summary: { total: 0, connected: 0, notConnected: 0 }, loginData: null, userName: '' })
 
   const fetchReport = async () => {
     if (!reportDate || !reportUser) {
@@ -78,9 +78,22 @@ export default function HourlyReportModal({
           
           {/* Hourly Report Card */}
           <div style={{ background: 'rgba(0,0,0,0.2)', border: '1px solid var(--card-border)', borderRadius: '12px', padding: '20px' }}>
-            <h3 style={{ fontSize: '1.1rem', fontWeight: 600, color: 'var(--text-primary)', marginBottom: '24px' }}>
-              Hourly Report {reportDate ? `(${reportDate.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })})` : ''}
-            </h3>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px', marginBottom: '20px' }}>
+              <h3 style={{ fontSize: '1.1rem', fontWeight: 600, color: 'var(--text-primary)', margin: 0 }}>
+                Hourly Report {reportDate ? `(${reportDate.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })})` : ''}
+              </h3>
+              <div style={{ display: 'flex', gap: '12px', flexWrap: 'wrap', fontSize: '0.85rem' }}>
+                <span style={{ background: 'rgba(59, 130, 246, 0.12)', color: '#60a5fa', border: '1px solid rgba(59, 130, 246, 0.3)', padding: '4px 12px', borderRadius: '6px', fontWeight: 600 }}>
+                  Total Calls: {data.summary?.total || 0}
+                </span>
+                <span style={{ background: 'rgba(34, 197, 94, 0.12)', color: '#4ade80', border: '1px solid rgba(34, 197, 94, 0.3)', padding: '4px 12px', borderRadius: '6px', fontWeight: 600 }}>
+                  Connected: {data.summary?.connected || 0}
+                </span>
+                <span style={{ background: 'rgba(148, 163, 184, 0.15)', color: '#cbd5e1', border: '1px solid rgba(148, 163, 184, 0.3)', padding: '4px 12px', borderRadius: '6px', fontWeight: 600 }}>
+                  Not Connected: {data.summary?.notConnected || 0}
+                </span>
+              </div>
+            </div>
             
             {loading ? (
               <div style={{ height: '300px', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--text-muted)' }}>Loading...</div>

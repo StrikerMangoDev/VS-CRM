@@ -222,22 +222,20 @@ export async function getHourlyLoginReportAction(userName: string, dateStr: stri
       return istDate.getUTCHours() === hour;
     });
     
-    const connected = hourCalls.filter(c => {
-      const status = (c.lead?.callStatus || '').toUpperCase();
-      return status === 'CALL_CONNECTED' || status === 'CONNECTED' || (status.includes('CONNECTED') && !status.includes('NOT'));
-    }).length;
-    
-    const notConnected = hourCalls.filter(c => {
-      const status = (c.lead?.callStatus || '').toUpperCase();
-      return status === 'CALL_NOT_CONNECTED' || status === 'NOT_CONNECTED' || status.includes('NOT') || status === 'UNTOUCHED' || status.includes('SWITCHED') || status.includes('WRONG');
-    }).length;
+    const connected = hourCalls.filter(c => c.status === 'COMPLETED' && c.duration > 0).length;
+    const notConnected = hourCalls.length - connected;
     
     return {
       hourLabel: label,
+      total: hourCalls.length,
       connected,
       notConnected
     }
   });
+
+  const totalCallsDay = calls.length;
+  const connectedDay = calls.filter(c => c.status === 'COMPLETED' && c.duration > 0).length;
+  const notConnectedDay = totalCallsDay - connectedDay;
 
   // Check login data (format YYYY-MM-DD)
   const yyyyMMdd = dateStr
@@ -247,5 +245,5 @@ export async function getHourlyLoginReportAction(userName: string, dateStr: stri
 
   const user = await prisma.user.findUnique({ where: { id: userId }, select: { name: true } })
 
-  return { hourlyData, loginData, userName: user?.name || '' }
+  return { hourlyData, summary: { total: totalCallsDay, connected: connectedDay, notConnected: notConnectedDay }, loginData, userName: user?.name || '' }
 }
